@@ -1,6 +1,6 @@
 # On the Raspberry Pi:
 #   ./docker/detect_devices.sh > .env    # webcam /dev/videoN and Pi revision
-#   docker compose up -d camera sensors
+#   docker compose up -d camera sensors motor
 # network_mode/ipc host: topics are visible from the host and between containers.
 x-ros: &ros
   image: robotbox:latest
@@ -36,3 +36,13 @@ services:
       - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
       - RPI_LGPIO_REVISION=${RPI_LGPIO_REVISION:-c03115}
     command: ros2 launch sensores sensors.launch.py
+
+  motor:
+    <<: *ros
+    # MotorShield motors: enable (PWM) and direction pins on the GPIO character device
+    devices:
+      - /dev/gpiochip0:/dev/gpiochip0
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+      - RPI_LGPIO_REVISION=${RPI_LGPIO_REVISION:-c03115}
+    command: ros2 launch motor motor.launch.py

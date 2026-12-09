@@ -63,7 +63,7 @@ class Imu(Node):
         self.mpu = MPU6050(i2c_bus, address, accel_range_g, gyro_range_dps, dlpf_hz,
                            sample_rate_hz=max(rate_hz, 200))
         if self.mpu.who_am_i != 0x68:
-            self.get_logger().warn(f"WHO_AM_I = 0x{self.mpu.who_am_i:02x} (expected 0x68): clone?")
+            self.get_logger().warning(f"WHO_AM_I = 0x{self.mpu.who_am_i:02x} (expected 0x68): clone?")
 
         self.vector_publishers = {
             name: self.create_publisher(Vector3Stamped, f"imu/{name}", 10)
@@ -112,7 +112,7 @@ class Imu(Node):
         try:
             acc_sensor, gyro_sensor, _ = self.mpu.read()
         except OSError as error:
-            self.get_logger().warn(f"I2C read failed: {error}", throttle_duration_sec=1.0)
+            self.get_logger().warning(f"I2C read failed: {error}", throttle_duration_sec=1.0)
             return
         now = time.monotonic()
         dt = now - self.last_time if self.last_time is not None else 0.0

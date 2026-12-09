@@ -1,6 +1,6 @@
 # Robot ROS 2 Lyrical image (amd64 and arm64 / Raspberry Pi 4)
 #   docker build -t robotbox:latest .
-#   docker compose up -d camera sensors
+#   docker compose up -d camera sensors motor
 # For the Pi it can be built on a PC:
 #   docker buildx build --platform linux/arm64 -t robotbox:latest --load .
 FROM ros:lyrical-ros-base
@@ -10,7 +10,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LG_WD=/tmp
 
 # usb_cam is not packaged for Lyrical: built from source below. v4l-utils for diagnostics.
-# python3-rpi-lgpio: RPi.GPIO API on top of lgpio (/dev/gpiochip0), used by the sensores package.
+# python3-rpi-lgpio: RPi.GPIO API on top of lgpio (/dev/gpiochip0), used by the sensores and motor packages.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         v4l-utils \
@@ -33,7 +33,7 @@ RUN apt-get update \
         "-DCMAKE_CXX_FLAGS=-Wno-error=deprecated-declarations" \
     && rm -rf build log
 
-# Workspace packages (sensores)
+# Workspace packages (sensores, motor)
 COPY src ./src
 RUN apt-get update \
     && rosdep install --from-paths src --ignore-src -y --rosdistro ${ROS_DISTRO} \

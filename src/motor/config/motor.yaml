@@ -1,0 +1,17 @@
+# SBC MotorShield motors (pins in RPi.GPIO BOARD numbering)
+motor_driver:
+  ros__parameters:
+    rate_hz: 150.0           # control loop: applies the last command and runs the watchdog
+    pwm_frequency_hz: 1000   # PWM frequency on the enable pins
+    command_timeout: 0.5     # s without a pwm command -> motors stop (0 = off)
+    max_pwm: 100.0           # % duty-cycle limit
+    # left wheel = MOTOR1
+    pin_en_left: 11
+    pin_forward_left: 15
+    pin_reverse_left: 13
+    invert_left: false
+    # right wheel = MOTOR2
+    pin_en_right: 22
+    pin_forward_right: 16
+    pin_reverse_right: 18
+    invert_right: false
