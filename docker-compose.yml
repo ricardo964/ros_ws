@@ -1,0 +1,38 @@
+# On the Raspberry Pi:
+#   ./docker/detect_devices.sh > .env    # webcam /dev/videoN and Pi revision
+#   docker compose up -d camera sensors
+# network_mode/ipc host: topics are visible from the host and between containers.
+x-ros: &ros
+  image: robotbox:latest
+  build: .
+  network_mode: host
+  ipc: host
+  restart: unless-stopped
+  environment:
+    - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+
+services:
+  camera:
+    <<: *ros
+    devices:
+      - ${VIDEO_DEVICE:-/dev/video0}:/dev/video0
+    group_add:
+      - video
+    # Parameters and calibration from the host: edit them and "docker compose restart camera"
+    volumes:
+      - ./config:/config:ro
+    # command: the image's CMD (usb_cam_node_exe with /config/usb_cam.yaml)
+
+  sensors:
+    <<: *ros
+    # IR tachometers and ultrasonic of the MotorShield (lgpio uses the GPIO character device)
+    # and the MPU-6050 IMU on I2C bus 1
+    devices:
+      - /dev/gpiochip0:/dev/gpiochip0
+      - /dev/i2c-1:/dev/i2c-1
+    # RPi.GPIO (rpi-lgpio) identifies the board from /proc/device-tree, hidden by Docker:
+    # pass the Pi revision code instead (detect_devices.sh writes it; c03115 = Pi 4B 4GB rev 1.5)
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+      - RPI_LGPIO_REVISION=${RPI_LGPIO_REVISION:-c03115}
+    command: ros2 launch sensores sensors.launch.py

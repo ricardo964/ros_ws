@@ -1,0 +1,40 @@
+# SBC MotorShield sensors (pins in RPi.GPIO BOARD numbering)
+tachometers:
+  ros__parameters:
+    pin_left: 12          # IR2 -> left wheel
+    pin_right: 7          # IR1 -> right wheel
+    slots: 20             # slots of the encoder disk
+    both_edges: true      # count rising and falling edges (2 per slot)
+    rate_hz: 150.0        # sampling / publishing rate
+    alpha: 0.05           # exponential low-pass: 1 = no filter; 0.05 at 150 Hz -> tau ~ 0.13 s
+    bouncetime_ms: 0      # 0 = no debounce
+
+ultrasonic:
+  ros__parameters:
+    pin_trigger: 29
+    pin_echo: 31
+    rate_hz: 30.0         # sampling / publishing rate
+    window: 5             # median filter samples (odd)
+    frame_id: ultrasonic_link
+    min_range: 0.02       # m
+    max_range: 4.0        # m
+    field_of_view: 0.26   # rad
+
+imu:
+  ros__parameters:
+    i2c_bus: 1            # /dev/i2c-1
+    address: 104          # 0x68 (0x69 = 105 if AD0 is high)
+    rate_hz: 150.0        # sampling / publishing rate
+    accel_range_g: 4      # 2, 4, 8, 16
+    gyro_range_dps: 500   # 250, 500, 1000, 2000
+    dlpf_hz: 44           # MPU-6050 digital low-pass: 260, 184, 94, 44, 21, 10, 5
+    mahony_kp: 1.0        # accelerometer correction gain
+    mahony_ki: 0.0        # integral gain (residual gyro bias); 0 = off
+    calibration_samples: 300   # gyro bias at startup (~2 s, robot still); 0 = off
+    angular_accel_alpha: 0.1   # low-pass of d(omega)/dt for the lever-arm compensation
+    # Mounting: sensor x forward, y up, z right -> robot x forward, y left, z up
+    mount_rpy: [1.5707963267948966, 0.0, 0.0]   # +90° about x
+    mount_xyz: [0.0, 0.0, 0.07]                  # IMU position in base_link (m): 7 cm up
+    base_frame: base_link
+    imu_frame: imu_link
+    world_frame: odom
