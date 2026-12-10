@@ -1,0 +1,42 @@
+# Grid navigation (navigation layer: occupancy grid, A*, pure pursuit -> cmd_vel)
+navigator:
+  ros__parameters:
+    rate_hz: 20.0               # path following loop
+    map_publish_hz: 1.0         # map and costmap topics
+    odom_frame: odom            # frame of the grid, the goals and the plan
+    target_relative: true       # "target" is relative to the robot (false: absolute in odom)
+
+    # occupancy grid, fixed in odom and centred where the robot started
+    resolution: 0.05            # m per cell
+    map_width: 6.0              # m
+    map_height: 6.0             # m
+    map_origin: [-3.0, -3.0]    # lower-left corner in odom, m
+    hit_increment: 30           # an echo raises the cell (unknown starts at 50)
+    miss_decrement: 10          # the beam passing through lowers it
+    occupied_threshold: 65      # >= occupied (one echo on an unknown cell is enough)
+
+    # planning
+    robot_radius: 0.12          # m, half the robot's width + margin (measure it!)
+    inflation_radius: 0.25      # m, paths keep this clearance when there is room
+    cost_weight: 3.0            # how much A* avoids cells near obstacles
+
+    # ultrasonic sensor
+    sonar_pose: [0.08, 0.0, 0.0]  # x forward, y left (m), yaw (rad) in base_link (measure it!)
+    sonar_max_range: 1.5        # m, echoes beyond it are not written into the grid
+    sonar_half_angle: 0.13      # rad, half the beam width (HC-SR04 ~15°)
+    sonar_timeout: 0.5          # s, older readings are ignored for stopping
+    stop_distance: 0.20         # m from the sensor: no forward motion, turn to the new path
+    slow_distance: 0.50         # m from the sensor: start slowing down
+    blocked_timeout: 5.0        # s stopped by an obstacle -> navigation failed
+
+    # path following (pure pursuit); keep below the control layer limits
+    lookahead: 0.25             # m
+    max_linear_velocity: 0.2    # m/s
+    max_angular_velocity: 1.5   # rad/s
+    min_linear_velocity: 0.04   # m/s, so it does not stall near the goal
+    min_angular_velocity: 0.4   # rad/s, turning in place
+    angular_gain: 2.0           # rad/s per rad, turning in place
+    rotate_threshold: 0.8       # rad, turn in place first if the path is more to the side
+    slowdown_distance: 0.3      # m from the goal
+    goal_tolerance: 0.05        # m
+    angle_tolerance: 0.05       # rad (~3°)

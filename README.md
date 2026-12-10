@@ -9,13 +9,14 @@ con un [SBC MotorShield](https://github.com/sbcshop/MotorShield):
 | `motor` | Paquete `motor`: PWM y habilitación de los motores izquierdo y derecho | [docs/motor.md](docs/motor.md) |
 | `sensors` | Paquete `sensores`: velocidad angular de cada rueda (tacómetros IR), distancia del ultrasónico e IMU MPU-6050 | [docs/sensors.md](docs/sensors.md) |
 | `control` | Paquete `control`: `cmd_vel` → cinemática inversa → PID por rueda → PWM, y odometría (`odom` + TF) | [docs/control.md](docs/control.md) |
+| `navigation` | Paquete `navegacion`: grid de ocupación con el ultrasónico, A* y seguimiento de la trayectoria → `cmd_vel` | [docs/navigation.md](docs/navigation.md) |
 
 ## Estructura
 
 ```
 ros_ws/
-├── Dockerfile                       ← imagen ROS 2 (compila usb_cam, sensores, motor y control; CMD = cámara)
-├── docker-compose.yml               ← servicios camera, sensors, motor y control
+├── Dockerfile                       ← imagen ROS 2 (compila usb_cam y los paquetes de src/; CMD = cámara)
+├── docker-compose.yml               ← servicios camera, sensors, motor, control y navigation
 ├── docker/entrypoint.sh
 ├── docker/detect_devices.sh
 ├── config/usb_cam.yaml              ← parámetros de usb_cam
@@ -23,6 +24,7 @@ ros_ws/
 ├── docs/camera.md
 ├── docs/control.md
 ├── docs/motor.md
+├── docs/navigation.md
 ├── docs/sensors.md
 ├── src/control/                     ← paquete ament_python
 │   ├── control/base_controller.py   ← nodo base_controller
@@ -36,6 +38,14 @@ ros_ws/
 │   ├── config/motor.yaml
 │   ├── launch/motor.launch.py
 │   └── test/test_motor_driver.py
+├── src/navegacion/                  ← paquete ament_python
+│   ├── navegacion/navigator.py      ← nodo navigator
+│   ├── navegacion/grid.py           ← grid de ocupación e inflado
+│   ├── navegacion/astar.py          ← A*
+│   ├── navegacion/follower.py       ← pure pursuit y giro en el sitio
+│   ├── config/navigation.yaml
+│   ├── launch/navigation.launch.py
+│   └── test/                        ← test_grid.py, test_astar.py, test_follower.py, test_navigator.py
 └── src/sensores/                    ← paquete ament_python
     ├── sensores/tachometers.py      ← nodo tachometers (IR1, IR2)
     ├── sensores/ultrasonic.py       ← nodo ultrasonic
@@ -54,8 +64,8 @@ ros_ws/
 cd ~/Desktop/robotbox/ros_ws
 ./docker/detect_devices.sh > .env    # webcam /dev/videoN y revisión de la Pi
 docker compose build
-docker compose up -d camera sensors motor control
-docker compose logs -f camera sensors motor control
+docker compose up -d camera sensors motor control navigation
+docker compose logs -f camera sensors motor control navigation
 docker compose down
 ```
 
@@ -65,7 +75,8 @@ Para la Pi se puede construir en el PC:
 Los archivos de `config/` se montan en el contenedor de la cámara: tras editarlos basta con
 `docker compose restart camera`. Los parámetros de `sensors` están en
 `src/sensores/config/sensors.yaml`, los de `motor` en `src/motor/config/motor.yaml` y los de
-`control` en `src/control/config/control.yaml`; requieren `docker compose build`.
+`control` en `src/control/config/control.yaml` y los de `navigation` en
+`src/navegacion/config/navigation.yaml`; requieren `docker compose build`.
 
 ## Tópicos
 
@@ -85,6 +96,10 @@ Publicados:
 | `imu/acc`, `imu/gyro` | `geometry_msgs/Vector3Stamped` | Aceleración lineal y giro en el marco mundo, 150 Hz |
 | `odom` (+ TF `odom → base_link`) | `nav_msgs/Odometry` | Odometría de ruedas + gyro (`control`), 50 Hz |
 | `motor/pwm_*`, `motor/en_*` | `std_msgs/Float64`, `Bool` | Publicados por `control` hacia `motor`, 50 Hz |
+| `cmd_vel` | `geometry_msgs/Twist` | Publicado por `navigation` mientras navega, 20 Hz |
+| `map`, `costmap` | `nav_msgs/OccupancyGrid` | Grid de ocupación y costes inflados (`navigation`), 1 Hz |
+| `plan` | `nav_msgs/Path` | Trayectoria actual (`navigation`) |
+| `navigation/status` | `std_msgs/String` | `idle`, `following`, `rotating`, `reached`, `failed: …` |
 
 Suscritos:
 
@@ -92,6 +107,9 @@ Suscritos:
 |---|---|---|
 | `cmd_vel` (`control`) | `geometry_msgs/Twist` | `linear.x` m/s, `angular.z` rad/s; hay que publicarlo de forma continua (timeout 0.5 s) |
 | `control/speed_limit` (`control`) | `std_msgs/Float64` | Límite de velocidad en tiempo real, % (0..100) |
+| `target` (`navigation`) | `geometry_msgs/Vector3` | Objetivo relativo al robot: `x` adelante, `y` izquierda (m), `z` = giro (rad) |
+| `goal_pose` (`navigation`) | `geometry_msgs/PoseStamped` | Objetivo absoluto en `odom` (RViz "2D Goal Pose") |
+| `navigation/cancel` (`navigation`) | `std_msgs/Empty` | Cancela la navegación |
 
 Suscritos (`motor`):
 
