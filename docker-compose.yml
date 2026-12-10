@@ -1,6 +1,6 @@
 # On the Raspberry Pi:
 #   ./docker/detect_devices.sh > .env    # webcam /dev/videoN and Pi revision
-#   docker compose up -d camera sensors motor
+#   docker compose up -d camera sensors motor control navigation
 # network_mode/ipc host: topics are visible from the host and between containers.
 x-ros: &ros
   image: robotbox:latest
@@ -46,3 +46,15 @@ services:
       - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
       - RPI_LGPIO_REVISION=${RPI_LGPIO_REVISION:-c03115}
     command: ros2 launch motor motor.launch.py
+
+  control:
+    <<: *ros
+    # control layer: cmd_vel -> wheel PID -> motor/pwm_*, and odometry (odom + TF odom -> base_link).
+    # Pure ROS: no devices, it talks to the motor and sensors containers through topics.
+    command: ros2 launch control control.launch.py
+
+  navigation:
+    <<: *ros
+    # navigation layer: occupancy grid from ultrasonic/range, A* and path following -> cmd_vel.
+    # Send goals on "target" (relative to the robot) or "goal_pose" (RViz). Pure ROS: no devices.
+    command: ros2 launch navegacion navigation.launch.py

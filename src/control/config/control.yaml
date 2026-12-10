@@ -1,0 +1,38 @@
+# Differential-drive base controller (control layer: inverse kinematics, wheel PID, odometry)
+#
+# [live]: can be changed while running, e.g.
+#   ros2 param set /base_controller max_linear_velocity 0.3      (use 0.3, not an integer)
+#   ros2 run rqt_reconfigure rqt_reconfigure                      (sliders)
+# Live changes are lost on restart: copy the final values here, or
+#   ros2 param dump /base_controller > control.yaml
+# The rest are read-only (restart to change).
+base_controller:
+  ros__parameters:
+    # robot geometry
+    wheel_radius: 0.03          # [live] m (wheel diameter 0.06 m)
+    wheel_separation: 0.17      # [live] m, between the wheel contact points
+
+    rate_hz: 50.0               # control and odometry loop
+    cmd_vel_timeout: 0.5        # [live] s without cmd_vel -> motors stopped and disabled
+    wheel_timeout: 0.5          # [live] s without tachometer data while driving -> stop
+    imu_timeout: 0.2            # [live] s without imu/gyro -> heading from the wheels
+
+    # limits
+    max_linear_velocity: 0.5    # [live] m/s, clamp on cmd_vel linear.x
+    max_angular_velocity: 3.0   # [live] rad/s, clamp on cmd_vel angular.z
+    max_wheel_speed: 20.0       # [live] rad/s, both wheels scaled down together above it (0 = off)
+    max_wheel_acceleration: 40.0  # [live] rad/s^2, setpoint ramp (0 = off)
+
+    # wheel speed PID: output = PWM % (same gains for both wheels)
+    max_pwm: 100.0              # [live] %, PID output limit
+    pid_kf: 5.0                 # [live] feed-forward, % per rad/s (~ 100 / no-load wheel speed)
+    pid_offset: 0.0             # [live] %, static friction / deadband compensation
+    pid_kp: 2.0                 # [live] % per rad/s of error
+    pid_ki: 10.0                # [live] % per (rad/s * s)
+    pid_kd: 0.0                 # [live] % per rad/s^2
+
+    # odometry
+    use_imu_heading: true       # heading change from imu/gyro z instead of the wheels
+    odom_frame: odom
+    base_frame: base_link
+    publish_tf: true            # TF odom -> base_link
