@@ -1,6 +1,6 @@
 # Robot ROS 2 Lyrical image (amd64 and arm64 / Raspberry Pi 4)
 #   docker build -t robotbox:latest .
-#   docker compose up -d camera sensors motor
+#   docker compose up -d camera sensors motor control
 # For the Pi it can be built on a PC:
 #   docker buildx build --platform linux/arm64 -t robotbox:latest --load .
 FROM ros:lyrical-ros-base
@@ -33,7 +33,7 @@ RUN apt-get update \
         "-DCMAKE_CXX_FLAGS=-Wno-error=deprecated-declarations" \
     && rm -rf build log
 
-# Workspace packages (sensores, motor)
+# Workspace packages (sensores, motor, control)
 COPY src ./src
 RUN apt-get update \
     && rosdep install --from-paths src --ignore-src -y --rosdistro ${ROS_DISTRO} \
