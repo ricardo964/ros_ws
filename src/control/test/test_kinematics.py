@@ -93,3 +93,14 @@ def test_odometry_reset_and_bad_dt():
     assert odometry.pose.theta == pytest.approx(4.0 - 2 * math.pi)
     odometry.update(10.0, 10.0, 0.0)
     assert (odometry.pose.x, odometry.pose.y) == (1.0, 2.0)
+
+
+def test_odometry_update_body_with_measured_heading_change():
+    """No encoders: commanded speed for the position, IMU heading change for the angle."""
+    odometry = Odometry(KIN)
+    for _ in range(50):
+        odometry.update_body(0.2, 0.0, 0.02, dtheta=0.01)   # cmd says straight, IMU says turning
+    assert odometry.pose.theta == pytest.approx(0.5)
+    # 0.2 m along an arc that turns 0.5 rad: chord = 2 * (0.2 / 0.5) * sin(0.25)
+    assert math.hypot(odometry.pose.x, odometry.pose.y) == pytest.approx(0.8 * math.sin(0.25), abs=1e-4)
+    assert odometry.pose.y > 0.0

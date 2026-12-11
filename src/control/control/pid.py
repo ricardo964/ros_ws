@@ -1,6 +1,21 @@
-"""PID controller with feed-forward and anti-windup (no ROS dependencies, so it is unit-tested)."""
+"""PID controller with feed-forward and anti-windup, and an open-loop feed-forward helper
+(no ROS dependencies, so they are unit-tested)."""
 
 import math
+
+
+def feed_forward(setpoint: float, gain: float, offset: float = 0.0,
+                 limit: float = math.inf) -> float:
+    """Open-loop output for a setpoint: gain * setpoint + offset * sign(setpoint), clamped.
+
+    For a motor without encoder: setpoint = wheel speed (rad/s), output = PWM %. `gain` is the
+    PWM per rad/s (~ 100 / no-load speed) and `offset` the PWM needed to start moving (deadband).
+    A zero setpoint gives exactly 0 (no offset), so a stopped wheel gets no PWM.
+    """
+    if setpoint == 0.0:
+        return 0.0
+    output = gain * setpoint + math.copysign(offset, setpoint)
+    return max(-limit, min(limit, output))
 
 
 class PID:

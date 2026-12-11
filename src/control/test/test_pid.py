@@ -53,3 +53,11 @@ def test_reset_and_bad_dt():
     assert pid.integral == 0.0 and pid.output == 0.0
     with pytest.raises(ValueError):
         PID(output_min=1.0, output_max=-1.0)
+
+
+def test_open_loop_feed_forward():
+    from control.pid import feed_forward
+    assert feed_forward(10.0, 5.0) == 50.0
+    assert feed_forward(-10.0, 5.0, offset=8.0) == -58.0    # offset follows the sign
+    assert feed_forward(0.0, 5.0, offset=8.0) == 0.0        # stopped: no PWM at all
+    assert feed_forward(30.0, 5.0, limit=100.0) == 100.0
