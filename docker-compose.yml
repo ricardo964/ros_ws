@@ -1,7 +1,7 @@
 # On the Raspberry Pi (the image is prebuilt for arm64 on GitHub's registry, no build needed):
-#   ./docker/detect_devices.sh > .env    # webcam /dev/videoN and Pi revision
+#   ./docker/detect_devices.sh > .env    # Pi revision
 #   docker compose pull
-#   docker compose up -d camera sensors motor control localization navigation
+#   docker compose up -d sensors motor
 # network_mode/ipc host: topics are visible from the host and between containers.
 x-ros: &ros
   # prebuilt arm64 image (docker compose pull); "docker compose build" rebuilds it locally
@@ -10,66 +10,25 @@ x-ros: &ros
   network_mode: host
   ipc: host
   restart: unless-stopped
+  # RPi.GPIO (rpi-lgpio) identifies the board from /proc/device-tree, hidden by Docker:
+  # pass the Pi revision code instead (detect_devices.sh writes it; c03115 = Pi 4B 4GB rev 1.5)
   environment:
     - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+    - RPI_LGPIO_REVISION=${RPI_LGPIO_REVISION:-c03115}
 
 services:
-  camera:
-    <<: *ros
-    devices:
-      - ${VIDEO_DEVICE:-/dev/video0}:/dev/video0
-    group_add:
-      - video
-    # Parameters and calibration from the host: edit them and "docker compose restart camera"
-    volumes:
-      - ./config:/config:ro
-    # command: the image's CMD (usb_cam_node_exe with /config/usb_cam.yaml)
-
   sensors:
     <<: *ros
-    # IR tachometers and ultrasonic of the MotorShield (lgpio uses the GPIO character device)
-    # and the MPU-6050 IMU on I2C bus 1
+    # publishes: IR tachometers and ultrasonic of the MotorShield (lgpio uses the GPIO
+    # character device) and the MPU-6050 IMU on I2C bus 1
     devices:
       - /dev/gpiochip0:/dev/gpiochip0
       - /dev/i2c-1:/dev/i2c-1
-    # RPi.GPIO (rpi-lgpio) identifies the board from /proc/device-tree, hidden by Docker:
-    # pass the Pi revision code instead (detect_devices.sh writes it; c03115 = Pi 4B 4GB rev 1.5)
-    environment:
-      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
-      - RPI_LGPIO_REVISION=${RPI_LGPIO_REVISION:-c03115}
     command: ros2 launch sensores sensors.launch.py
 
   motor:
     <<: *ros
-    # MotorShield motors: enable (PWM) and direction pins on the GPIO character device
+    # subscribes: MotorShield motors, enable (PWM) and direction pins on the GPIO character device
     devices:
       - /dev/gpiochip0:/dev/gpiochip0
-    environment:
-      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
-      - RPI_LGPIO_REVISION=${RPI_LGPIO_REVISION:-c03115}
     command: ros2 launch motor motor.launch.py
-
-  control:
-    <<: *ros
-    # control layer: cmd_vel -> wheel PID -> motor/pwm_*, and odometry (odom + TF odom -> base_link).
-    # Pure ROS: no devices, it talks to the motor and sensors containers through topics.
-    command: ros2 launch control control.launch.py
-
-  navigation:
-    <<: *ros
-    # navigation layer: log-odds grid (ultrasonic + camera points), A* and regulated pure
-    # pursuit -> cmd_vel, with recoveries. Goals: "target" (relative to the robot), "goal_pose"
-    # (RViz) or the "navigate_to" action; "navigation/explore" explores. Pure ROS: no devices.
-    # localization:=true: navigate with the camera-corrected pose (map frame). It NEEDS the
-    # localization service running (no pose otherwise: goals are ignored, with a warning);
-    # without it use localization:=false.
-    command: ros2 launch navegacion navigation.launch.py localization:=true
-
-  localization:
-    <<: *ros
-    # visual localization: ORB + bag of words (KD-tree) + triangulated keyframes + PnP.
-    # Publishes the odometry drift correction (TF map -> odom) and localization/odometry.
-    # ./data keeps the bag-of-words vocabulary between runs (trained on the first run).
-    volumes:
-      - ./data:/data
-    command: ros2 launch localizacion localization.launch.py
