@@ -116,12 +116,22 @@ class Odometry:
         dt: step duration in s (non-positive steps are ignored).
         yaw_rate: optional measured yaw rate in rad/s (e.g. gyro z); if None the wheels are used.
         """
+        linear, wheel_angular = self.kinematics.forward(wheel_left, wheel_right)
+        return self.update_body(linear, wheel_angular if yaw_rate is None else yaw_rate, dt)
+
+    def update_body(self, linear: float, angular: float, dt: float, dtheta=None) -> Pose2D:
+        """Advance the pose from body velocities (no wheel speeds needed).
+
+        linear: m/s (e.g. the commanded speed when there are no encoders).
+        angular: rad/s, reported as the current angular velocity.
+        dtheta: optional measured heading change over this step in rad (e.g. the change of the
+                IMU yaw); if None, angular * dt is used.
+        """
         if dt <= 0.0:
             return self.pose
-        linear, wheel_angular = self.kinematics.forward(wheel_left, wheel_right)
-        angular = wheel_angular if yaw_rate is None else yaw_rate
         ds = linear * dt
-        dtheta = angular * dt
+        if dtheta is None:
+            dtheta = angular * dt
         heading = self.pose.theta + dtheta / 2.0
         self.pose = Pose2D(self.pose.x + ds * math.cos(heading),
                            self.pose.y + ds * math.sin(heading),

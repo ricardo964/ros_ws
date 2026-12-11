@@ -1,41 +1,49 @@
-"""Differential-drive base controller: inverse kinematics, wheel speed PID and odometry.
+"""Differential-drive base controller without wheel encoders: open-loop wheels, gyro-closed yaw
+rate and IMU-heading odometry.
 
 This is the control layer: it turns a body velocity command into motor PWM and reports
 where the robot is. It knows nothing about maps or paths (that is the navigation layer).
 
-    cmd_vel ──► limits ──► inverse kinematics ──► (w_left, w_right) setpoints ──► PID ──► motor/pwm_*
-                                                                                 ▲
-    wheel/*/angular_velocity (tachometers, unsigned) ──► sign from the PWM ──────┤
-                                                                                 ▼
-    imu/gyro (z = yaw rate, optional) ─────────────────────────────────► odometry ──► odom + TF
+There is no wheel speed measurement (the tachometers are not used), so:
+  - Each wheel is driven open loop: PWM = feed-forward of its speed setpoint.
+  - The robot's rotation IS measured, by the IMU gyroscope: a PID on the yaw rate adds a
+    correction to the commanded angular velocity. This removes the turn caused by mismatched
+    motors when driving straight, and helps turning in place through the motor deadband.
+  - Odometry: heading from the IMU orientation (drifts slowly: no magnetometer), position from
+    the commanded linear velocity (error = the difference between commanded and real speed).
+
+    cmd_vel ──► limits ──► ramp ──► (v, w_ref) ─┬──────────────────────────────► odometry (x, y)
+                                                 │      imu/gyro z                     ▲
+                                                 ▼          │                          │
+                                   w_ref + yaw PID(w_ref − gyro_z)                     │
+                                                 │                    imu/orientation_euler z
+                                                 ▼                       (heading) ────┘
+                              inverse kinematics ──► feed-forward ──► motor/pwm_*      │
+                                                                                       ▼
+                                                                                 odom + TF
 
 Subscribed topics:
-  cmd_vel                       geometry_msgs/Twist     linear.x (m/s), angular.z (rad/s)
-  wheel/left/angular_velocity   std_msgs/Float64        rad/s, >= 0 (slot sensors are unsigned)
-  wheel/right/angular_velocity  std_msgs/Float64        rad/s, >= 0
-  imu/gyro                      geometry_msgs/Vector3Stamped  rad/s, world frame (z = yaw rate)
-  control/speed_limit           std_msgs/Float64        % of the max velocities (0..100), e.g. a
+  cmd_vel                 geometry_msgs/Twist           linear.x (m/s), angular.z (rad/s)
+  imu/gyro                geometry_msgs/Vector3Stamped  rad/s, world frame (z = yaw rate)
+  imu/orientation_euler   geometry_msgs/Vector3Stamped  rad, z = yaw (heading)
+  control/speed_limit     std_msgs/Float64              % of the max velocities (0..100), e.g. a
                                                         safety node slowing down near obstacles
 
 Published topics:
   motor/pwm_left, motor/pwm_right      std_msgs/Float64  duty cycle %, -100..100
   motor/en_left, motor/en_right        std_msgs/Bool     True while cmd_vel is fresh
   odom                                 nav_msgs/Odometry pose in odom_frame, twist in base_frame
-  control/wheel_left/setpoint, ...     std_msgs/Float64  wheel setpoint, rad/s (for tuning)
-  control/wheel_left/velocity, ...     std_msgs/Float64  signed measured wheel speed, rad/s
+  control/wheel_left/setpoint, ...     std_msgs/Float64  wheel speed setpoint, rad/s
+  control/yaw_rate/setpoint            std_msgs/Float64  commanded yaw rate, rad/s (for tuning)
+  control/yaw_rate/measured            std_msgs/Float64  gyro yaw rate, rad/s (for tuning)
   TF odom_frame -> base_frame (if publish_tf)
 
-Parameters: geometry, limits, timeouts and PID gains (LIVE_PARAMETERS) can be changed while
-the node runs (`ros2 param set`, rqt_reconfigure); the rest are read-only.
+Parameters: geometry, limits, timeouts and gains (LIVE_PARAMETERS) can be changed while the
+node runs (`ros2 param set`, rqt_reconfigure); the rest are read-only.
 
 Safety: the motors are disabled and stopped if cmd_vel is not received for cmd_vel_timeout
-seconds, and stopped if the tachometers stop publishing for wheel_timeout seconds while
-driving (otherwise the PID integral would wind up to full PWM).
-
-Wheel direction: the tachometers cannot see the direction of rotation, so each measured speed
-takes the sign of the last non-zero PWM applied to that wheel. Right after reversing, the wheel
-may still spin the old way for a moment and is reported with the new sign; the PID and the
-odometry tolerate that short error.
+seconds. Without IMU data for imu_timeout seconds the robot keeps driving open loop (no yaw
+correction) and the odometry heading integrates the commanded angular velocity instead.
 """
 
 import math
@@ -50,8 +58,9 @@ from rclpy.node import Node
 from std_msgs.msg import Bool, Float64
 from tf2_ros import TransformBroadcaster
 
-from control.kinematics import DiffDriveKinematics, Odometry, limit_wheel_speeds, rate_limit
-from control.pid import PID
+from control.kinematics import (DiffDriveKinematics, Odometry, limit_wheel_speeds,
+                                normalize_angle, rate_limit)
+from control.pid import PID, feed_forward
 
 SIDES = ("left", "right")
 
@@ -67,28 +76,25 @@ LIVE_PARAMETERS = {
     "max_wheel_speed": (20.0, 0.0, 100.0,
                         "rad/s; both wheels are scaled down together above it (0 = off)"),
     "max_wheel_acceleration": (40.0, 0.0, 1000.0, "setpoint ramp, rad/s^2 (0 = off)"),
-    "max_pwm": (100.0, 0.0, 100.0, "PID output limit, %"),
+    "max_pwm": (100.0, 0.0, 100.0, "PWM limit, %"),
     # timeouts
     "cmd_vel_timeout": (0.5, 0.0, 5.0, "s without cmd_vel -> stop and disable (0 = off)"),
-    "wheel_timeout": (0.5, 0.0, 5.0, "s without tachometer data while driving -> stop (0 = off)"),
-    "imu_timeout": (0.2, 0.0, 5.0, "s without imu/gyro -> heading from the wheels (0 = off)"),
-    # wheel speed PID (output = PWM %)
-    "pid_kf": (5.0, 0.0, 100.0, "feed-forward, % per rad/s (~ 100 / no-load wheel speed)"),
-    "pid_offset": (0.0, 0.0, 100.0, "static friction / deadband compensation, %"),
-    "pid_kp": (2.0, 0.0, 100.0, "proportional gain, % per rad/s"),
-    "pid_ki": (10.0, 0.0, 1000.0, "integral gain, % per (rad/s * s)"),
-    "pid_kd": (0.0, 0.0, 10.0, "derivative gain, % per rad/s^2"),
+    "imu_timeout": (0.2, 0.0, 5.0, "s without IMU data -> open loop, heading from cmd (0 = off)"),
+    # wheels, open loop: PWM = feedforward_gain * w + feedforward_offset * sign(w)
+    "feedforward_gain": (5.0, 0.0, 100.0, "% per rad/s (~ 100 / no-load wheel speed)"),
+    "feedforward_offset": (0.0, 0.0, 100.0, "static friction / deadband compensation, %"),
+    # yaw rate PID with the gyro: output = angular velocity correction, rad/s
+    "yaw_kp": (1.0, 0.0, 20.0, "rad/s of correction per rad/s of yaw rate error"),
+    "yaw_ki": (5.0, 0.0, 100.0, "rad/s of correction per rad of accumulated heading error"),
+    "yaw_kd": (0.0, 0.0, 5.0, "derivative gain"),
+    "yaw_max_correction": (2.0, 0.0, 10.0, "limit of the yaw correction, rad/s"),
 }
 
 # Diagonal covariances published with the odometry (x, y, z, roll, pitch, yaw).
 # z, roll and pitch are not estimated by a planar robot: a large value marks them as unknown.
-POSE_COVARIANCE = (1e-3, 1e-3, 1e6, 1e6, 1e6, 1e-2)
-TWIST_COVARIANCE = (1e-3, 1e-3, 1e6, 1e6, 1e6, 1e-2)
-
-
-def signed_wheel_speed(speed: float, direction: float) -> float:
-    """Unsigned tachometer speed -> signed speed, using the direction (+1 / -1) of the motor."""
-    return math.copysign(abs(speed), direction)
+# x, y are larger than with encoders: they come from the commanded speed.
+POSE_COVARIANCE = (1e-2, 1e-2, 1e6, 1e6, 1e6, 1e-2)
+TWIST_COVARIANCE = (1e-2, 1e-2, 1e6, 1e6, 1e6, 1e-3)
 
 
 def diagonal_covariance(diagonal):
@@ -104,8 +110,6 @@ class BaseController(Node):
         super().__init__("base_controller", **kwargs)
         # Startup-only parameters (read-only: changing them needs a restart)
         rate_hz = self._declare_fixed("rate_hz", 50.0, "control and odometry loop, Hz")
-        self.use_imu_heading = self._declare_fixed(
-            "use_imu_heading", True, "heading change from imu/gyro z instead of the wheels")
         self.odom_frame = self._declare_fixed("odom_frame", "odom", "odometry frame")
         self.base_frame = self._declare_fixed("base_frame", "base_link", "robot frame")
         self.publish_tf = self._declare_fixed("publish_tf", True, "publish TF odom -> base")
@@ -120,6 +124,7 @@ class BaseController(Node):
 
         self.kinematics = DiffDriveKinematics(live["wheel_radius"], live["wheel_separation"])
         self.odometry = Odometry(self.kinematics)
+        self.yaw_pid = PID()  # gains and limits set by _apply_live_parameters
 
         # latest command, as received (limits are applied in the loop, so a live change of a
         # limit affects the command already being executed)
@@ -129,31 +134,29 @@ class BaseController(Node):
         # runtime speed limit, % of the max velocities (control/speed_limit topic)
         self.speed_limit = 100.0
         self.enabled = False
-        # latest gyro yaw rate
-        self.yaw_rate = 0.0
-        self.last_imu_time = None
+        # latest IMU data
+        self.gyro_z = 0.0
+        self.last_gyro_time = None
+        self.imu_yaw = 0.0
+        self.last_yaw_time = None
+        self.odom_yaw = None   # IMU yaw at the previous odometry step (None = restart from here)
 
         self.wheels = {}
         for side in SIDES:
             self.wheels[side] = {
-                "pid": PID(),  # gains and limits set by _apply_live_parameters
-                "setpoint": 0.0,      # rate-limited wheel setpoint, rad/s
-                "speed": 0.0,         # latest unsigned tachometer reading, rad/s
-                "last_speed_time": None,
-                "direction": 1.0,     # sign of the last non-zero PWM
+                "setpoint": 0.0,      # rate-limited wheel speed setpoint, rad/s
                 "pwm": 0.0,
                 "pwm_pub": self.create_publisher(Float64, f"motor/pwm_{side}", 10),
                 "en_pub": self.create_publisher(Bool, f"motor/en_{side}", 10),
                 "setpoint_pub": self.create_publisher(Float64, f"control/wheel_{side}/setpoint", 10),
-                "velocity_pub": self.create_publisher(Float64, f"control/wheel_{side}/velocity", 10),
             }
-            self.create_subscription(Float64, f"wheel/{side}/angular_velocity",
-                                     self._make_wheel_callback(side), 10)
+        self.yaw_setpoint_pub = self.create_publisher(Float64, "control/yaw_rate/setpoint", 10)
+        self.yaw_measured_pub = self.create_publisher(Float64, "control/yaw_rate/measured", 10)
 
         self.create_subscription(Twist, "cmd_vel", self._on_cmd_vel, 10)
         self.create_subscription(Float64, "control/speed_limit", self._on_speed_limit, 10)
-        if self.use_imu_heading:
-            self.create_subscription(Vector3Stamped, "imu/gyro", self._on_gyro, 10)
+        self.create_subscription(Vector3Stamped, "imu/gyro", self._on_gyro, 10)
+        self.create_subscription(Vector3Stamped, "imu/orientation_euler", self._on_euler, 10)
         self.odom_pub = self.create_publisher(OdometryMsg, "odom", 10)
         self.tf_broadcaster = TransformBroadcaster(self) if self.publish_tf else None
 
@@ -164,10 +167,10 @@ class BaseController(Node):
         self.timer = self.create_timer(1.0 / rate_hz, self._update)
         self.get_logger().info(
             f"wheel radius {live['wheel_radius']} m, separation {live['wheel_separation']} m, "
-            f"{rate_hz} Hz, heading from {'IMU gyro' if self.use_imu_heading else 'wheels'}, "
+            f"{rate_hz} Hz, no encoders: wheels open loop, yaw rate closed with the gyro, "
             f"max {live['max_linear_velocity']} m/s {live['max_angular_velocity']} rad/s, "
-            f"PID kp={live['pid_kp']} ki={live['pid_ki']} kd={live['pid_kd']} "
-            f"kf={live['pid_kf']} offset={live['pid_offset']}")
+            f"feed-forward {live['feedforward_gain']} %/(rad/s) + {live['feedforward_offset']} %, "
+            f"yaw PID kp={live['yaw_kp']} ki={live['yaw_ki']} kd={live['yaw_kd']}")
 
     # --- parameters -----------------------------------------------------------------------
 
@@ -187,19 +190,20 @@ class BaseController(Node):
                                 ("max_angular_velocity", "max_angular"),
                                 ("max_wheel_speed", "max_wheel_speed"),
                                 ("max_wheel_acceleration", "max_wheel_accel"),
+                                ("max_pwm", "max_pwm"),
                                 ("cmd_vel_timeout", "cmd_vel_timeout"),
-                                ("wheel_timeout", "wheel_timeout"),
-                                ("imu_timeout", "imu_timeout")):
+                                ("imu_timeout", "imu_timeout"),
+                                ("feedforward_gain", "ff_gain"),
+                                ("feedforward_offset", "ff_offset")):
             if name in values:
                 setattr(self, attribute, values[name])
-        for wheel in self.wheels.values():
-            pid = wheel["pid"]
-            for gain in ("kp", "ki", "kd", "kf", "offset"):
-                if f"pid_{gain}" in values:
-                    setattr(pid, gain, values[f"pid_{gain}"])
-            if "max_pwm" in values:
-                pid.output_min, pid.output_max = -values["max_pwm"], values["max_pwm"]
-                pid.integral = pid._clamp(pid.integral)
+        for gain in ("kp", "ki", "kd"):
+            if f"yaw_{gain}" in values:
+                setattr(self.yaw_pid, gain, values[f"yaw_{gain}"])
+        if "yaw_max_correction" in values:
+            limit = values["yaw_max_correction"]
+            self.yaw_pid.output_min, self.yaw_pid.output_max = -limit, limit
+            self.yaw_pid.integral = self.yaw_pid._clamp(self.yaw_pid.integral)
 
     def _on_set_parameters(self, parameters):
         """Runtime parameter change. Ranges and read-only flags are already checked by ROS
@@ -224,6 +228,14 @@ class BaseController(Node):
         self.speed_limit = max(0.0, min(100.0, msg.data))
         self.get_logger().info(f"speed limit {self.speed_limit:.0f} %", throttle_duration_sec=1.0)
 
+    def _on_gyro(self, msg: Vector3Stamped):
+        self.gyro_z = msg.vector.z
+        self.last_gyro_time = time.monotonic()
+
+    def _on_euler(self, msg: Vector3Stamped):
+        self.imu_yaw = msg.vector.z
+        self.last_yaw_time = time.monotonic()
+
     def limits(self):
         """Effective (max linear m/s, max angular rad/s, max wheel rad/s): parameters x speed limit.
 
@@ -238,16 +250,6 @@ class BaseController(Node):
         return (max(-max_linear, min(max_linear, self.cmd_linear)),
                 max(-max_angular, min(max_angular, self.cmd_angular)))
 
-    def _make_wheel_callback(self, side):
-        def on_wheel_speed(msg: Float64):
-            self.wheels[side]["speed"] = msg.data
-            self.wheels[side]["last_speed_time"] = time.monotonic()
-        return on_wheel_speed
-
-    def _on_gyro(self, msg: Vector3Stamped):
-        self.yaw_rate = msg.vector.z
-        self.last_imu_time = time.monotonic()
-
     # --- control loop ---------------------------------------------------------------------
 
     @staticmethod
@@ -258,62 +260,72 @@ class BaseController(Node):
         now = time.monotonic()
         dt = now - self.last_update_time if self.last_update_time is not None else 0.0
         self.last_update_time = now
+        linear, angular = self._update_motors(dt, now)
+        self._update_odometry(linear, angular, dt, now)
 
-        # signed wheel speeds: tachometer magnitude with the direction the motor is driven
-        measured = {side: signed_wheel_speed(wheel["speed"], wheel["direction"])
-                    if self._is_fresh(wheel["last_speed_time"], now, self.wheel_timeout) else 0.0
-                    for side, wheel in self.wheels.items()}
+    def _update_motors(self, dt, now):
+        """cmd_vel -> ramped wheel setpoints -> yaw correction -> feed-forward PWM.
 
-        self._update_odometry(measured, dt, now)
-        self._update_motors(measured, dt, now)
-
-    def _update_motors(self, measured, dt, now):
-        """cmd_vel -> wheel setpoints -> PID -> PWM, with the safety stops."""
+        Returns the reference body velocity (v, w) after limits and ramp, for the odometry.
+        """
         cmd_fresh = self._is_fresh(self.last_cmd_time, now, self.cmd_vel_timeout)
         if self.enabled and not cmd_fresh:
             self.get_logger().warning(f"no cmd_vel for {self.cmd_vel_timeout} s: motors disabled")
         self.enabled = cmd_fresh
 
+        max_wheel = self.limits()[2]
         if cmd_fresh:
             # max_wheel_speed 0 disables the wheel limit; with a 0 % speed limit the command
             # is already (0, 0), so the wheel targets are 0 either way
             targets = limit_wheel_speeds(*self.kinematics.inverse(*self.limited_command()),
-                                         self.limits()[2])
+                                         max_wheel)
         else:
             targets = (0.0, 0.0)
+        for wheel, target in zip(self.wheels.values(), targets):
+            # without cmd_vel: stop at once, no ramp
+            wheel["setpoint"] = (rate_limit(target, wheel["setpoint"], self.max_wheel_accel, dt)
+                                 if cmd_fresh else 0.0)
+        linear, angular = self.kinematics.forward(self.wheels["left"]["setpoint"],
+                                                  self.wheels["right"]["setpoint"])
 
-        for (side, wheel), target in zip(self.wheels.items(), targets):
-            if not cmd_fresh:
-                wheel["setpoint"] = 0.0  # stop at once, no ramp
-            else:
-                wheel["setpoint"] = rate_limit(target, wheel["setpoint"], self.max_wheel_accel, dt)
+        gyro_ok = self._is_fresh(self.last_gyro_time, now, self.imu_timeout)
+        moving = linear != 0.0 or angular != 0.0
+        if moving and gyro_ok:
+            # closed loop on the robot's rotation: the gyro sees what the wheels really do
+            correction = self.yaw_pid.update(angular, self.gyro_z, dt)
+            wheel_commands = limit_wheel_speeds(
+                *self.kinematics.inverse(linear, angular + correction), max_wheel)
+        else:
+            if moving:
+                self.get_logger().warning(
+                    f"no imu/gyro for {self.imu_timeout} s: driving open loop",
+                    throttle_duration_sec=2.0)
+            # standing still (or no gyro): forget the integral so it cannot creep
+            self.yaw_pid.reset()
+            wheel_commands = (self.wheels["left"]["setpoint"], self.wheels["right"]["setpoint"])
 
-            tachometer_ok = self._is_fresh(wheel["last_speed_time"], now, self.wheel_timeout)
-            if wheel["setpoint"] == 0.0 or not tachometer_ok:
-                if wheel["setpoint"] != 0.0:
-                    self.get_logger().warning(
-                        f"no wheel/{side}/angular_velocity for {self.wheel_timeout} s: stop",
-                        throttle_duration_sec=1.0)
-                # standing still (or blind): no PWM, and forget the integral so it cannot creep
-                wheel["pid"].reset()
-                wheel["pwm"] = 0.0
-            else:
-                wheel["pwm"] = wheel["pid"].update(wheel["setpoint"], measured[side], dt)
-            if wheel["pwm"] != 0.0:
-                wheel["direction"] = math.copysign(1.0, wheel["pwm"])
-
+        for wheel, command in zip(self.wheels.values(), wheel_commands):
+            wheel["pwm"] = (feed_forward(command, self.ff_gain, self.ff_offset, self.max_pwm)
+                            if moving else 0.0)
             # published every cycle: the motor driver has a watchdog that needs a steady stream
             wheel["pwm_pub"].publish(Float64(data=float(wheel["pwm"])))
             wheel["en_pub"].publish(Bool(data=self.enabled))
             wheel["setpoint_pub"].publish(Float64(data=float(wheel["setpoint"])))
-            wheel["velocity_pub"].publish(Float64(data=float(measured[side])))
+        self.yaw_setpoint_pub.publish(Float64(data=float(angular)))
+        self.yaw_measured_pub.publish(Float64(data=float(self.gyro_z if gyro_ok else 0.0)))
+        return linear, angular
 
-    def _update_odometry(self, measured, dt, now):
-        """Integrate the pose and publish odom (+ TF)."""
-        yaw_rate = None
-        if self.use_imu_heading and self._is_fresh(self.last_imu_time, now, self.imu_timeout):
-            yaw_rate = self.yaw_rate
-        pose = self.odometry.update(measured["left"], measured["right"], dt, yaw_rate)
+    def _update_odometry(self, linear, angular, dt, now):
+        """Integrate the pose (commanded speed + IMU heading) and publish odom (+ TF)."""
+        if self._is_fresh(self.last_yaw_time, now, self.imu_timeout):
+            # heading change measured by the IMU since the previous step
+            dtheta = 0.0 if self.odom_yaw is None else normalize_angle(self.imu_yaw - self.odom_yaw)
+            self.odom_yaw = self.imu_yaw
+        else:
+            dtheta = None  # no IMU: integrate the commanded angular velocity
+            self.odom_yaw = None
+        gyro_ok = self._is_fresh(self.last_gyro_time, now, self.imu_timeout)
+        pose = self.odometry.update_body(linear, self.gyro_z if gyro_ok else angular, dt, dtheta)
 
         stamp = self.get_clock().now().to_msg()
         qz, qw = math.sin(pose.theta / 2.0), math.cos(pose.theta / 2.0)

@@ -170,7 +170,7 @@ frenar.
 ## Pruebas
 
 ```bash
-docker run --rm robotbox:latest python3 -m pytest src/navegacion/test
+docker run --rm ghcr.io/ricardo964/robotbox:latest python3 -m pytest src/navegacion/test
 ```
 
 Prueban el grid (coordenadas, eco, borrado de ecos falsos, ancho del haz, inflado), A* (línea

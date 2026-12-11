@@ -1,9 +1,11 @@
-# On the Raspberry Pi:
+# On the Raspberry Pi (the image is prebuilt for arm64 on GitHub's registry, no build needed):
 #   ./docker/detect_devices.sh > .env    # webcam /dev/videoN and Pi revision
-#   docker compose up -d camera sensors motor control navigation
+#   docker compose pull
+#   docker compose up -d camera sensors motor control localization navigation
 # network_mode/ipc host: topics are visible from the host and between containers.
 x-ros: &ros
-  image: robotbox:latest
+  # prebuilt arm64 image (docker compose pull); "docker compose build" rebuilds it locally
+  image: ghcr.io/ricardo964/robotbox:latest
   build: .
   network_mode: host
   ipc: host
@@ -57,4 +59,14 @@ services:
     <<: *ros
     # navigation layer: occupancy grid from ultrasonic/range, A* and path following -> cmd_vel.
     # Send goals on "target" (relative to the robot) or "goal_pose" (RViz). Pure ROS: no devices.
-    command: ros2 launch navegacion navigation.launch.py
+    # localization:=true: navigate with the camera-corrected pose (map frame)
+    command: ros2 launch navegacion navigation.launch.py localization:=true
+
+  localization:
+    <<: *ros
+    # visual localization: ORB + bag of words (KD-tree) + triangulated keyframes + PnP.
+    # Publishes the odometry drift correction (TF map -> odom) and localization/odometry.
+    # ./data keeps the bag-of-words vocabulary between runs (trained on the first run).
+    volumes:
+      - ./data:/data
+    command: ros2 launch localizacion localization.launch.py

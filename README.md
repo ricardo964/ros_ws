@@ -8,7 +8,8 @@ con un [SBC MotorShield](https://github.com/sbcshop/MotorShield):
 | `camera` | Webcam USB (Logitech C270, calibrada) en MJPG a 30 fps con `usb_cam`, configurada desde `config/` | [docs/camera.md](docs/camera.md) |
 | `motor` | Paquete `motor`: PWM y habilitación de los motores izquierdo y derecho | [docs/motor.md](docs/motor.md) |
 | `sensors` | Paquete `sensores`: velocidad angular de cada rueda (tacómetros IR), distancia del ultrasónico e IMU MPU-6050 | [docs/sensors.md](docs/sensors.md) |
-| `control` | Paquete `control`: `cmd_vel` → cinemática inversa → PID por rueda → PWM, y odometría (`odom` + TF) | [docs/control.md](docs/control.md) |
+| `control` | Paquete `control`: `cmd_vel` → cinemática inversa → PWM (ruedas en lazo abierto, giro corregido con el gyro), y odometría con la orientación de la IMU (`odom` + TF) | [docs/control.md](docs/control.md) |
+| `localization` | Paquete `localizacion`: corrige la deriva de la odometría con la cámara (ORB, bag of words con KD-tree, triangulación y PnP) → TF `map → odom` | [docs/localization.md](docs/localization.md) |
 | `navigation` | Paquete `navegacion`: grid de ocupación con el ultrasónico, A* y seguimiento de la trayectoria → `cmd_vel` | [docs/navigation.md](docs/navigation.md) |
 
 ## Estructura
@@ -16,23 +17,33 @@ con un [SBC MotorShield](https://github.com/sbcshop/MotorShield):
 ```
 ros_ws/
 ├── Dockerfile                       ← imagen ROS 2 (compila usb_cam y los paquetes de src/; CMD = cámara)
-├── docker-compose.yml               ← servicios camera, sensors, motor, control y navigation
+├── docker-compose.yml               ← servicios camera, sensors, motor, control, localization y navigation
 ├── docker/entrypoint.sh
 ├── docker/detect_devices.sh
 ├── config/usb_cam.yaml              ← parámetros de usb_cam
 ├── config/webcam_calibration.yaml   ← matriz K y distorsión (640×360)
 ├── docs/camera.md
 ├── docs/control.md
+├── docs/localization.md
 ├── docs/motor.md
 ├── docs/navigation.md
 ├── docs/sensors.md
 ├── src/control/                     ← paquete ament_python
 │   ├── control/base_controller.py   ← nodo base_controller
 │   ├── control/kinematics.py        ← cinemática diferencial y odometría
-│   ├── control/pid.py               ← PID con feed-forward y anti-windup
+│   ├── control/pid.py               ← PID (lazo de giro) y feed-forward (ruedas)
 │   ├── config/control.yaml
 │   ├── launch/control.launch.py
 │   └── test/                        ← test_kinematics.py, test_pid.py, test_base_controller.py
+├── src/localizacion/                ← paquete ament_python
+│   ├── localizacion/visual_localizer.py ← nodo visual_localizer
+│   ├── localizacion/localizer.py    ← keyframes, triangulación, PnP y corrección map → odom
+│   ├── localizacion/features.py     ← ORB (FAST score)
+│   ├── localizacion/vocabulary.py   ← bag of words con KD-tree (FLANN) e índice invertido
+│   ├── localizacion/geometry.py     ← SE2, cámara, triangulación y PnP
+│   ├── config/localization.yaml
+│   ├── launch/localization.launch.py
+│   └── test/                        ← sim.py (habitación renderizada) y pruebas
 ├── src/motor/                       ← paquete ament_python
 │   ├── motor/motor_driver.py        ← nodo motor_driver
 │   ├── config/motor.yaml
@@ -63,20 +74,27 @@ ros_ws/
 ```bash
 cd ~/Desktop/robotbox/ros_ws
 ./docker/detect_devices.sh > .env    # webcam /dev/videoN y revisión de la Pi
-docker compose build
-docker compose up -d camera sensors motor control navigation
-docker compose logs -f camera sensors motor control navigation
+docker compose pull                  # imagen arm64 precompilada de ghcr.io (sin compilar en la Pi)
+docker compose up -d camera sensors motor control localization navigation
+docker compose logs -f camera sensors motor control localization navigation
 docker compose down
 ```
 
-Para la Pi se puede construir en el PC:
-`docker buildx build --platform linux/arm64 -t robotbox:latest --load .`
+La imagen `ghcr.io/ricardo964/robotbox:latest` se compila en el PC para arm64 y se sube al
+registro de GitHub, así la Pi sólo la descarga:
+
+```bash
+docker buildx build --platform linux/arm64 -t ghcr.io/ricardo964/robotbox:latest --push .
+```
+
+Si el paquete de ghcr.io es privado, la Pi necesita `docker login ghcr.io` (usuario de GitHub y
+un token con `read:packages`). `docker compose build` sigue compilándola localmente.
 
 Los archivos de `config/` se montan en el contenedor de la cámara: tras editarlos basta con
 `docker compose restart camera`. Los parámetros de `sensors` están en
 `src/sensores/config/sensors.yaml`, los de `motor` en `src/motor/config/motor.yaml` y los de
 `control` en `src/control/config/control.yaml` y los de `navigation` en
-`src/navegacion/config/navigation.yaml`; requieren `docker compose build`.
+`src/navegacion/config/navigation.yaml`; requieren recompilar la imagen.
 
 ## Tópicos
 
@@ -94,7 +112,7 @@ Publicados:
 | `imu/orientation` | `geometry_msgs/QuaternionStamped` | Orientación del robot (Mahony), 150 Hz |
 | `imu/orientation_euler` | `geometry_msgs/Vector3Stamped` | Roll (x), pitch (y), yaw (z) en rad, 150 Hz |
 | `imu/acc`, `imu/gyro` | `geometry_msgs/Vector3Stamped` | Aceleración lineal y giro en el marco mundo, 150 Hz |
-| `odom` (+ TF `odom → base_link`) | `nav_msgs/Odometry` | Odometría de ruedas + gyro (`control`), 50 Hz |
+| `odom` (+ TF `odom → base_link`) | `nav_msgs/Odometry` | Odometría: velocidad comandada + orientación de la IMU (`control`), 50 Hz |
 | `motor/pwm_*`, `motor/en_*` | `std_msgs/Float64`, `Bool` | Publicados por `control` hacia `motor`, 50 Hz |
 | `cmd_vel` | `geometry_msgs/Twist` | Publicado por `navigation` mientras navega, 20 Hz |
 | `map`, `costmap` | `nav_msgs/OccupancyGrid` | Grid de ocupación y costes inflados (`navigation`), 1 Hz |
