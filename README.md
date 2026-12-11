@@ -28,6 +28,7 @@ ros_ws/
 ├── docs/motor.md
 ├── docs/navigation.md
 ├── docs/sensors.md
+├── rviz/robotbox.rviz               ← configuración de RViz2 (mapa, plan, odometría, localización, cámara)
 ├── src/control/                     ← paquete ament_python
 │   ├── control/base_controller.py   ← nodo base_controller
 │   ├── control/kinematics.py        ← cinemática diferencial y odometría
@@ -95,6 +96,26 @@ Los archivos de `config/` se montan en el contenedor de la cámara: tras editarl
 `src/sensores/config/sensors.yaml`, los de `motor` en `src/motor/config/motor.yaml` y los de
 `control` en `src/control/config/control.yaml` y los de `navigation` en
 `src/navegacion/config/navigation.yaml`; requieren recompilar la imagen.
+
+## Visualización (RViz2)
+
+Desde el PC, en la misma red y con el mismo `ROS_DOMAIN_ID` que la Pi:
+
+```bash
+rviz2 -d rviz/robotbox.rviz
+```
+
+Muestra en el frame `map`:
+- **TF:** `map → odom → base_link`.
+- **Navegación:** el grid de ocupación (`/map`) y el plan A* (`/plan`). El costmap viene desactivado; actívalo en el panel.
+- **Odometría:** cruda (`/odom`, naranja, deriva) y corregida (`/localization/odometry`, azul).
+- **Localización:** la medida de la cámara (`/localization/camera_pose`, amarillo) y los puntos del mapa visual.
+- **Cámara:** la imagen de `/camera/image_raw`.
+
+La herramienta **2D Goal Pose** publica en `/goal_pose`: un clic en el mapa envía al robot a ese
+punto.
+
+Sin `localization`, el frame `map` no existe: cambia *Fixed Frame* a `odom`.
 
 ## Tópicos
 
