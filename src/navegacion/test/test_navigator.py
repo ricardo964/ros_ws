@@ -4,6 +4,7 @@ ray-cast against a box the navigator does not know about."""
 import math
 
 import pytest
+from rclpy.parameter import Parameter
 from geometry_msgs.msg import PoseStamped, Vector3
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Range
@@ -22,7 +23,7 @@ def navigator(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
     rclpy.init()
-    node = module.Navigator()
+    node = module.Navigator(parameter_overrides=[Parameter("plan_in_background", value=False)])
     node.clock = clock
     node.sim = {"x": 0.0, "y": 0.0, "theta": 0.0, "v": 0.0, "w": 0.0, "min_clearance": math.inf}
     node.cmd_pub.publish = lambda msg: node.sim.update(v=msg.linear.x, w=msg.angular.z)

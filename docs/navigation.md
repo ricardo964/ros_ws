@@ -1,181 +1,289 @@
 # Paquete `navegacion`
 
-Paquete `ament_python` con la **capa de navegación**: un grid de ocupación construido con el
-ultrasónico, planificación con **A*** y seguimiento de la trayectoria con **pure pursuit**.
-Envía `cmd_vel` a la capa de control y sólo necesita la pose del robot (`odom`). No toca
+Paquete `ament_python` con la **capa de navegación**: un grid de ocupación **log-odds** construido
+con el ultrasónico (y los puntos de la cámara), planificación con **A\*** (o D\* Lite), seguimiento
+con **regulated pure pursuit** (o DWA), **recuperaciones** cuando se bloquea y **exploración** por
+fronteras. Envía `cmd_vel` a la capa de control y sólo necesita la pose del robot (`odom`). No toca
 hardware ni conoce las ruedas.
 
 ```
-target / goal_pose ──► A* sobre el costmap ──► plan ──► pure pursuit ──► cmd_vel ──► control
-                            ▲                                 ▲
-ultrasonic/range ──► grid de ocupación (+ inflado)            │ odom (pose, de control)
-                     │ obstáculo nuevo sobre el plan ──► replanificar
-                     └ obstáculo a menos de stop_distance ──► frenar y girar hacia el plan nuevo
+target / goal_pose / navigate_to ──► hilo del planificador (A* / D* Lite) ──► plan ──► RPP / DWA ──► cmd_vel ──► control
+                                             ▲                                     ▲  ▲
+ultrasonic/range ──► grid log-odds ──► costmap + campo de distancias ─────────────┘  │ odom (pose)
+localization/map_points ──┘ │ obstáculo sobre el plan ──► replanificar
+imu/acc (golpe) ────────────┴ bloqueado / sin camino / golpe ──► recuperaciones ──► fallo
 ```
 
-Es un solo nodo, `navigator`. Cambiar cómo se llena el grid (lidar, cámara) o el algoritmo de
-planificación no afecta a `control`, que sólo ve `cmd_vel`.
+Es un solo nodo, `navigator`, más el paquete `navegacion_interfaces` con la acción `NavigateTo`.
 
 ## Lanzar
 
 ```bash
-docker compose up -d sensors motor control navigation
+docker compose up -d sensors motor control localization navigation
 docker compose logs -f navigation
 ```
 
-Equivale a `ros2 launch navegacion navigation.launch.py` (argumento `config` para otro YAML).
+Equivale a `ros2 launch navegacion navigation.launch.py localization:=true` (argumento `config`
+para otro YAML). Con `localization:=true` la pose viene de `localization/odometry`, todo está en el
+frame `map` y se usan los puntos de la cámara como obstáculos. **Necesita el servicio
+`localization` corriendo**: sin él no hay pose y el navegador ignora los objetivos (lo avisa en el
+log a los 5 s). Sin localización usa `localization:=false`.
 
 ### Enviar un objetivo
 
 `target` es **relativo a la posición actual del robot**: `x` hacia adelante y `y` hacia la
-izquierda en metros, y `z` el giro final en radianes (positivo = izquierda). Se usa
-`geometry_msgs/Vector3` porque ROS Lyrical ya no trae `Pose2D`.
+izquierda en metros, y `z` el giro final en radianes (positivo = izquierda).
 
 ```bash
 # 1 m adelante, 0.5 m a la izquierda, y terminar girado 90° a la izquierda
 ros2 topic pub --once /target geometry_msgs/msg/Vector3 "{x: 1.0, y: 0.5, z: 1.57}"
 
-# girar 180° en el sitio
-ros2 topic pub --once /target geometry_msgs/msg/Vector3 "{x: 0.0, y: 0.0, z: 3.14}"
+# con la acción: feedback (estado, distancia, recuperaciones) y resultado
+ros2 action send_goal --feedback /navigate_to navegacion_interfaces/action/NavigateTo \
+  "{x: 1.0, y: 0.5, theta: 1.57, relative: true}"
 
-ros2 topic echo /navigation/status                        # following → rotating → reached
+# explorar hasta que no queden fronteras
+ros2 topic pub --once /navigation/explore std_msgs/msg/Empty
+
+ros2 topic echo /navigation/status    # planning → following → rotating → reached
 ros2 topic pub --once /navigation/cancel std_msgs/msg/Empty
 ```
 
-Con `target_relative: false`, `target` es absoluto en `odom`. Además, `goal_pose`
-(`PoseStamped` absoluto en `odom`) es el tópico del botón **2D Goal Pose** de RViz. En RViz pon
-*Fixed Frame* = `odom` y añade `Map` (`/map` o `/costmap`, con *Durability* = *Transient Local*),
-`Path` (`/plan`) y `Odometry` (`/odom`).
+Con `target_relative: false`, `target` es absoluto. `goal_pose` (`PoseStamped` absoluto) es el
+tópico del botón **2D Goal Pose** de RViz. Un objetivo nuevo, por cualquier vía, sustituye al
+anterior (una acción en curso termina como *preempted*).
 
-## Tópicos
+## Tópicos y acción
 
-| Tópico | Dirección | Tipo | Contenido |
+| Nombre | Dirección | Tipo | Contenido |
 |---|---|---|---|
 | `target` | entrada | `geometry_msgs/Vector3` | Objetivo relativo al robot (x, y, ángulo en z) |
-| `goal_pose` | entrada | `geometry_msgs/PoseStamped` | Objetivo absoluto en `odom` |
-| `navigation/cancel` | entrada | `std_msgs/Empty` | Detiene y olvida el objetivo |
-| `odom` | entrada | `nav_msgs/Odometry` | Pose del robot (de `control`) |
+| `goal_pose` | entrada | `geometry_msgs/PoseStamped` | Objetivo absoluto |
+| `navigate_to` | acción | `navegacion_interfaces/NavigateTo` | Objetivo (absoluto o relativo) con feedback y cancelación |
+| `navigation/cancel` | entrada | `std_msgs/Empty` | Detiene y olvida el objetivo (y la exploración) |
+| `navigation/explore` | entrada | `std_msgs/Empty` | Exploración por fronteras |
+| `odom` | entrada | `nav_msgs/Odometry` | Pose del robot (de `control`, o `localization/odometry`) |
 | `ultrasonic/range` | entrada | `sensor_msgs/Range` | Distancia al frente (`+inf` = sin eco) |
+| `imu/acc` | entrada | `geometry_msgs/Vector3Stamped` | Aceleración: un pico = golpe |
+| `localization/map_points` | entrada | `sensor_msgs/PointCloud2` | Puntos de la cámara (si `camera_obstacles`) |
 | `cmd_vel` | salida | `geometry_msgs/Twist` | Sólo mientras navega; al terminar publica un 0 |
 | `map` | salida | `nav_msgs/OccupancyGrid` | −1 desconocido, 0 libre … 100 ocupado |
-| `costmap` | salida | `nav_msgs/OccupancyGrid` | Costes inflados que usa A* (100 = letal) |
-| `plan` | salida | `nav_msgs/Path` | Trayectoria actual |
-| `navigation/status` | salida | `std_msgs/String` | `idle`, `following`, `rotating`, `reached`, `failed: <motivo>` |
+| `costmap` | salida | `nav_msgs/OccupancyGrid` | Costes inflados que usa el planificador (100 = letal) |
+| `plan` | salida | `nav_msgs/Path` | Trayectoria actual (suavizada) |
+| `navigation/status` | salida | `std_msgs/String` | `idle`, `planning`, `following`, `rotating`, `recovering: <cuál> (<por qué>)`, `reached`, `explored`, `failed: <motivo>` |
 
-Como `navigator` sólo publica `cmd_vel` mientras navega, cuando está en reposo se puede mover el
-robot con `teleop_twist_keyboard` sin conflicto.
+Como `navigator` sólo publica `cmd_vel` mientras navega, en reposo se puede mover el robot con
+`teleop_twist_keyboard` sin conflicto.
 
-## Grid de ocupación
+## Grid de ocupación (log-odds)
 
-Grid fijo en `odom` de `map_width` × `map_height` (6 × 6 m) con celdas de `resolution`
-(5 cm). Está centrado en el punto donde arrancó el robot, que es el origen de la odometría.
+Grid de `map_width` × `map_height` (6 × 6 m) con celdas de `resolution` (5 cm), centrado al
+arrancar en el origen de la odometría. Con `rolling_grid` **se mueve con el robot**: cuando éste se
+acerca a menos de `roll_margin` del borde, se recentra (si cabe, entre el robot y el objetivo), así
+que se puede ir a objetivos fuera del grid inicial, hasta `map_width − 2·roll_margin` (4 m) del
+robot en cada eje; más lejos falla con `failed: goal outside the grid`. Lo que queda fuera se
+olvida.
 
-Cada lectura del ultrasónico se traza como un abanico de rayos del ancho del haz
-(`sonar_half_angle`) desde la posición del sensor (`sonar_pose`):
+Cada celda guarda el **log-odds** de estar ocupada (0 = 50 %). Cada lectura del ultrasónico suma
+evidencia con un **modelo inverso del cono** del sensor:
 
-- Las celdas que **atraviesa** el haz bajan `miss_decrement` (están libres).
-- Las celdas donde **rebota**, a la distancia medida, suben `hit_increment` (hay algo).
-- Una celda desconocida empieza en 50; es **ocupada** con un valor ≥ `occupied_threshold`.
+| Celdas | Evidencia |
+|---|---|
+| Atravesadas por el haz antes del eco | `log_odds_miss` (−0.4): libres |
+| En el arco a la distancia medida | `log_odds_hit` (+0.85): ocupadas |
+| Sin eco (`+inf`), hasta `sonar_max_range` | `log_odds_no_echo` (−0.05): sólo un poco libres |
 
-Así, un eco falso se borra con las lecturas siguientes que pasan a través de él. Los ecos más
-allá de `sonar_max_range` (1.5 m) no se escriben, porque son poco fiables. Las celdas
-**desconocidas se tratan como libres**: con un único sensor al frente casi todo el mapa es
-desconocido, y los obstáculos se descubren al avanzar.
+Las dos primeras se ponderan por el ángulo respecto al eje del haz (los bordes del cono valen la
+mitad). Consecuencias:
 
-## Planificación — A*
+- **Un eco aislado sólo marca el centro del arco**, no toda su anchura: el eco del marco de una
+  puerta ya no la cierra, y una celda que se vio libre muchas veces no se ocupa por un eco suelto.
+- **"Sin eco" no borra obstáculos**: el HC-SR04 no devuelve eco de superficies inclinadas o blandas
+  ni de objetos a menos de 2 cm. Hace falta mirar ~6 s seguidos sin eco un obstáculo confirmado para
+  que desaparezca; un obstáculo que se movió desaparece en ~10 lecturas con eco más lejos.
+- Los valores se limitan a [`log_odds_min`, `log_odds_max`]: todo puede cambiar, en tiempo acotado.
+- Una celda está **ocupada** con probabilidad ≥ `occupied_threshold` %.
 
-Antes de planificar, el grid se **infla** para tratar al robot como un punto:
+Además:
 
-| Coste | Dónde | A* |
+- **Retardo del sensor:** la mediana del ultrasónico retrasa la lectura ~70 ms. Cada lectura se
+  escribe con la pose de `stamp − sonar_delay` (interpolada de la odometría), y no se escribe
+  mientras el robot gira a más de `mapping_max_angular` (la dirección del haz es incierta).
+- **Cámara** (`camera_obstacles`, activado con `localization:=true`): los puntos triangulados del
+  localizador entre `camera_min_height` y `camera_max_height` (ni el suelo ni lo que está por
+  encima del robot), a menos de `camera_max_range`, con al menos `camera_min_points` por celda,
+  son obstáculos en una **capa aparte** que se reemplaza con cada nube. Ven a los lados y lejos,
+  donde el sonar no llega.
+- Las celdas **desconocidas se tratan como libres**: los obstáculos se descubren al avanzar.
+
+## Costmap y campo de distancias
+
+Para cada celda se calcula la **distancia al obstáculo más cercano** (hasta `inflation_radius`), y
+de ella el coste:
+
+| Coste | Dónde | Planificador |
 |---|---|---|
 | obstáculo | Celda ocupada | Nunca entra |
 | 100 (letal) | A menos de `robot_radius` de un obstáculo | No entra: el cuerpo del robot chocaría |
 | 99 → 1 | Entre `robot_radius` e `inflation_radius` | Entra, pero le cuesta más |
 | 0 | Resto | Libre |
 
-A* usa 8 vecinos (sin cortar esquinas entre obstáculos), la heurística octil y un coste por
-paso de `longitud × (1 + cost_weight × coste / 100)`. El camino resultante es el más corto que
-mantiene distancia a los obstáculos cuando hay sitio. Si el robot arranca dentro de la zona
-letal (porque frenó junto a un obstáculo recién detectado), A* le deja **salir** de ella, pero
-nunca volver a entrar.
+El seguidor usa el mismo campo de distancias para frenar cerca de obstáculos y para el chequeo de
+colisiones.
 
-**Replanificación:** cada vez que una celda pasa a ocupada o a libre, se recalcula el costmap. Si
-algún punto pendiente del plan queda en zona letal, se vuelve a ejecutar A* desde la posición
-actual. Si no hay camino, la navegación termina con `failed: no path to the goal`.
+## Planificación — A\* (o D\* Lite)
 
-## Seguimiento — pure pursuit
+Grafo de 8 vecinos (sin cortar esquinas entre obstáculos), heurística octil y coste por paso de
+`longitud × (1 + cost_weight × coste / 100)`, en **enteros** (aritmética exacta). Si el robot
+arranca dentro de la zona letal, puede **salir** de ella pero nunca volver a entrar.
 
-1. Busca el punto del plan que está a `lookahead` (0.25 m) por delante del robot.
-2. Si ese punto está muy a un lado (más de `rotate_threshold`), **gira en el sitio** hacia él.
-3. Si no, avanza por el arco que lo alcanza: `ω = v · 2·y / L²`, con `y` el desplazamiento lateral
-   del punto y `L` su distancia.
-4. Frena a partir de `slowdown_distance` del objetivo (sin bajar de `min_linear_velocity`).
-5. Al llegar a `goal_tolerance` (5 cm), **gira en el sitio** hasta el ángulo final
-   (`angle_tolerance`, ~3°) → `reached`.
+- **A\*** (`planner: astar`, por defecto): ~20 ms en un grid de 120 × 120 en un PC (~50 ms si el
+  objetivo es inalcanzable), 4–6 veces más en la Pi.
+- **D\* Lite** (`planner: dstar_lite`) busca desde el objetivo hacia el robot y, cuando cambian
+  algunas celdas o el robot se mueve, **repara** sólo la parte de la búsqueda afectada: tras un
+  obstáculo nuevo ~8 ms y si sólo se movió el robot <1 ms. Pero la primera búsqueda (cada objetivo
+  nuevo y cada vez que el grid se mueve) es mucho más cara que A\* (70–380 ms en laberintos o
+  sin camino), así que en total no compensa con un grid de este tamaño: es opcional. Da el mismo
+  coste óptimo que A\* (las pruebas lo comparan en mapas aleatorios).
+- **Suavizado any-angle** (`smooth_path`): como Theta\*, el camino sólo conserva un vértice donde la
+  línea recta al siguiente está bloqueada. Un atajo sólo se toma si ninguna celda bajo él es más
+  cara que la peor celda del tramo que sustituye: no cambia holgura por longitud.
+- **Objetivo sobre un obstáculo:** se mueve a la celda libre más cercana dentro de
+  `goal_snap_radius`, **alcanzable desde el robot** (un objetivo sobre una pared queda del lado del
+  robot, no detrás). Siempre se mueve desde el objetivo pedido, así que no se desplaza más de
+  `goal_snap_radius` aunque se replanifique muchas veces.
+- **En su propio hilo** (`plan_in_background`): el bucle de 20 Hz nunca espera al planificador;
+  mientras tanto sigue el plan anterior (el chequeo de colisiones lo protege). El intervalo de
+  cambio del GIL se baja a 1 ms para que el hilo del planificador no retrase el bucle (en un PC,
+  `_update` pasa de ~36 ms a ~7 ms mientras se planifica).
+- Un objetivo idéntico al actual (re-publicado) se ignora; uno distinto para el robot hasta tener
+  el plan nuevo.
+
+**Replanificación:** cuando un obstáculo nuevo cae sobre el plan (urgente), cuando el robot se
+bloquea, y cada `replan_period` (1 s, barato con D\* Lite: encuentra caminos más cortos cuando un
+eco falso desaparece).
+
+## Seguimiento — regulated pure pursuit (o DWA)
+
+1. **Lookahead adaptativo:** busca el punto del plan a `velocidad × lookahead_time` por delante,
+   entre `lookahead` y `max_lookahead`.
+2. Si ese punto está muy a un lado (más de `rotate_threshold`), **gira en el sitio** (el robot es
+   redondo: girar en el sitio nunca choca).
+3. Si no, avanza por el arco que lo alcanza: `ω = v · 2·y / L²`, con tres regulaciones de `v`:
+   arcos más cerrados que `regulated_min_radius`, cercanía a obstáculos (`slow_near_obstacle`) y
+   llegada (`slowdown_distance`, sin bajar de `min_linear_velocity`).
+4. **Chequeo de colisiones:** antes de publicar, simula el arco durante `collision_time` (como
+   mínimo `min_collision_distance`, nunca más allá del objetivo) contra el campo de distancias. Si
+   el cuerpo tocaría algo, prueba a ½ y ¼ de la velocidad; si no, para y cuenta como bloqueado.
+5. Al llegar a `goal_tolerance`, **gira en el sitio** hasta el ángulo final (`angle_tolerance`,
+   con detección de sobrepaso para no oscilar) → `reached`. Si mientras gira la pose salta lejos
+   del objetivo (corrección de la localización), vuelve a planificar.
+
+`controller: dwa` usa en su lugar el **Dynamic Window Approach**: muestrea las velocidades
+alcanzables en un ciclo, simula cada arco 1.5 s, descarta los que chocan y puntúa cercanía al plan,
+al punto perseguido, holgura y velocidad (todo vectorizado con numpy). Ignora los puntos del plan
+que caen sobre obstáculos que el planificador aún no conoce. RPP es el valor por defecto: DWA, como
+todo planificador local, puede quedarse en un mínimo local frente a un obstáculo que bloquea el
+camino de lleno; ahí actúa la replanificación global.
 
 ## Obstáculos al frente
 
-Además de escribirlos en el grid, el ultrasónico limita la velocidad:
+El ultrasónico limita la velocidad con la **distancia al frente**, que es la menor de:
+
+- la lectura del sonar (si tiene menos de `sonar_timeout`);
+- el último eco cercano, durante `sonar_dropout_hold` s si el sonar deja de dar eco de repente;
+- la **lectura virtual** del mapa: el obstáculo más cercano del grid dentro del cono del sensor.
 
 | Distancia del sensor | Reacción |
 |---|---|
 | > `slow_distance` (0.5 m) | Normal |
 | Entre `stop_distance` y `slow_distance` | Reduce la velocidad proporcionalmente |
-| < `stop_distance` (0.2 m) | No avanza, sólo gira hacia el plan nuevo (que ya rodea el obstáculo) |
-| Bloqueado más de `blocked_timeout` (5 s) | `failed: blocked by an obstacle` |
+| < `stop_distance` (0.2 m) | No avanza; replanifica y gira hacia el plan nuevo |
+| Bloqueado más de `blocked_timeout` (3 s) | Recuperaciones |
 
-En la simulación de las pruebas, una caja de 20 × 30 cm en la línea recta hacia un objetivo a
-1.5 m se detecta en el primer segundo, se replanifica y se rodea con 15 cm de margen sin llegar a
-frenar.
+Si el objetivo está antes del punto donde el cuerpo tocaría el obstáculo, sigue acercándose
+despacio en lugar de pararse.
+
+**Golpes:** un pico de aceleración horizontal (`imu/acc`) mayor que `bump_acceleration` mientras
+se mueve se interpreta como un choque contra algo que el sonar no vio (cristal, objeto bajo,
+lateral): marca un arco de obstáculo en el punto de contacto (opuesto a la aceleración), para y
+retrocede. Tras `max_bumps` golpes en el mismo objetivo: `failed`. Ajusta el umbral muy por
+encima de la vibración normal de `imu/acc` al conducir.
+
+## Recuperaciones
+
+Cuando no hay camino, el robot está bloqueado o choca, en lugar de fallar ejecuta en orden
+`recovery_behaviors`, replanificando después de cada una:
+
+| Recuperación | Qué hace |
+|---|---|
+| `backup` | Retrocede `backup_distance` (sólo si el grid detrás está libre: el sonar no ve detrás) |
+| `spin` | Gira una vuelta completa a `spin_speed` mientras el sonar mapea los lados |
+| `clear` | Olvida los obstáculos poco confirmados en `clear_radius` (ecos falsos) y espera |
+
+Si se acerca `recovery_progress` al objetivo, la secuencia vuelve a empezar. Si se agotan sin
+progreso: `failed: <motivo>`.
+
+## Exploración
+
+`navigation/explore` busca **fronteras** (celdas libres junto a desconocidas), las agrupa (descarta
+grupos de menos de `explore_min_frontier` celdas) y navega a la más cercana; al llegar o fallar
+(la pone en una lista negra) pasa a la siguiente, hasta que no quedan o tras `explore_max_goals`:
+`explored`. Con un sonar de haz estrecho conviene combinarla con la cámara.
 
 ## Limitaciones
 
-- **Sin localización:** el grid y los objetivos están en `odom`, que deriva con la odometría.
-  En trayectos largos los obstáculos del mapa se "desplazan". La solución sería un nodo de
-  localización (SLAM) que publique `map → odom`; no requiere cambiar este paquete, salvo el
-  frame.
-- **Un solo sensor al frente:** no ve los lados ni detrás. Al girar en el sitio junto a un
-  obstáculo lateral no lo detecta.
-- **HC-SR04:** un objeto muy cerca (< 2 cm) da `+inf` (sin eco) y se interpreta como libre.
-  Superficies inclinadas o blandas pueden no devolver eco.
-- El grid es fijo (6 × 6 m): los objetivos fuera de él fallan con `failed: goal outside the
-  grid`.
+- **Odometría sin encoders:** la posición de `odom` sale de la velocidad comandada (los tacómetros
+  no funcionan). Si el robot se atasca sin que el sonar lo vea, la odometría sigue avanzando; el
+  detector de golpes cubre los choques bruscos, no los atascos lentos. Con `localization:=true` la
+  cámara corrige la deriva.
+- **Un solo sensor al frente:** no ve los lados ni detrás (la cámara y `spin` lo compensan en
+  parte; `backup` sólo confía en lo ya mapeado).
+- El grid móvil olvida lo que queda fuera de los 6 × 6 m.
 
 ## Parámetros — `config/navigation.yaml`
 
-> Mide `robot_radius` (la mitad del ancho del robot más un margen) y `sonar_pose` (dónde está
-> el sensor respecto al centro entre las ruedas): los valores por defecto son estimaciones.
+> Mide `robot_radius` (la mitad del ancho del robot más un margen), `sonar_pose` (dónde está el
+> sensor respecto al centro entre las ruedas) y la vibración de `imu/acc` para `bump_acceleration`:
+> los valores por defecto son estimaciones.
+
+Todos los parámetros están comentados en el YAML. Los principales:
 
 | Parámetro | Valor | Nota |
 |---|---|---|
-| `rate_hz` / `map_publish_hz` | 20.0 / 1.0 | Bucle de seguimiento / publicación de mapas |
-| `odom_frame` | `odom` | Frame del grid, de los objetivos y del plan |
-| `target_relative` | `true` | `target` relativo al robot (`false` = absoluto en `odom`) |
-| `resolution` | 0.05 m | |
-| `map_width` / `map_height` / `map_origin` | 6.0 / 6.0 m / [−3, −3] | Centrado en el arranque |
-| `hit_increment` / `miss_decrement` / `occupied_threshold` | 30 / 10 / 65 | |
+| `planner` / `controller` | `astar` / `rpp` | `dstar_lite` / `dwa` como alternativas |
+| `rolling_grid` / `roll_margin` | `true` / 1.0 m | Grid que sigue al robot |
+| `log_odds_hit` / `log_odds_miss` / `log_odds_no_echo` | 0.85 / −0.4 / −0.05 | Modelo del sonar |
 | `robot_radius` / `inflation_radius` | 0.12 / 0.25 m | |
-| `cost_weight` | 3.0 | Cuánto evita A* las celdas cercanas a obstáculos |
-| `sonar_pose` | [0.08, 0.0, 0.0] | x, y (m) y yaw (rad) del sensor en `base_link` |
-| `sonar_max_range` / `sonar_half_angle` | 1.5 m / 0.13 rad | |
-| `sonar_timeout` | 0.5 s | Lecturas más viejas no frenan |
-| `stop_distance` / `slow_distance` | 0.20 / 0.50 m | Medidas desde el sensor |
-| `blocked_timeout` | 5.0 s | |
-| `lookahead` | 0.25 m | Mayor = más suave, pero recorta más las esquinas |
+| `replan_period` / `goal_snap_radius` | 1.0 s / 0.3 m | |
+| `sonar_delay` / `sonar_dropout_hold` / `mapping_max_angular` | 0.07 s / 0.6 s / 1.0 rad/s | |
+| `stop_distance` / `slow_distance` / `blocked_timeout` | 0.20 / 0.50 m / 3 s | |
+| `bump_acceleration` / `max_bumps` | 6.0 m/s² / 5 | 0 = desactivado |
+| `recovery_behaviors` | `[backup, spin, clear]` | |
+| `lookahead` / `max_lookahead` / `lookahead_time` | 0.25 / 0.45 m / 1.5 s | |
+| `collision_time` / `regulated_min_radius` / `slow_near_obstacle` | 1.0 s / 0.3 m / 0.25 m | |
 | `max_linear_velocity` / `max_angular_velocity` | 0.2 m/s / 1.5 rad/s | Por debajo de los límites de `control` |
-| `min_linear_velocity` / `min_angular_velocity` | 0.04 m/s / 0.4 rad/s | Para no quedarse parado por la zona muerta |
-| `angular_gain` / `rotate_threshold` | 2.0 / 0.8 rad | Giro en el sitio |
-| `slowdown_distance` / `goal_tolerance` / `angle_tolerance` | 0.3 m / 0.05 m / 0.05 rad | |
 
 ## Pruebas
 
 ```bash
-docker run --rm ghcr.io/ricardo964/robotbox:latest python3 -m pytest src/navegacion/test
+colcon build --packages-select navegacion_interfaces navegacion && source install/setup.bash
+cd src/navegacion && python3 -m pytest test
 ```
 
-Prueban el grid (coordenadas, eco, borrado de ecos falsos, ancho del haz, inflado), A* (línea
-recta, rodear una pared con margen, pasar por un hueco suficiente, objetivo bloqueado o
-inalcanzable, escape desde la zona letal) y el seguimiento (camino en L, giro en el sitio,
-frenado). También prueban el nodo completo con un robot y un ultrasónico simulados: objetivo
-libre con ángulo final, objetivo relativo, rodear una caja desconocida sin tocarla, objetivo
-fuera del grid y cancelación. No necesitan hardware.
+`test/conftest.py` ejecuta las pruebas en el dominio ROS 87 con descubrimiento sólo local
+(`NAVEGACION_TEST_DOMAIN_ID` para cambiarlo): los nodos de prueba publican y **no deben llegar al
+robot real** si está encendido en la misma red.
+
+Las pruebas unitarias cubren el grid (modelo del sonar, puertas, ecos falsos, saturación, grid
+móvil, fronteras), D\* Lite contra A\* en mapas aleatorios cambiantes, el suavizado, RPP y el
+chequeo de colisiones, DWA, las recuperaciones y el hilo del planificador. Las del nodo usan un
+mundo simulado (`test/navsim.py`: robot que no atraviesa cajas, ultrasónico por ray-casting y
+golpes en la IMU) para probar: rodear cajas desconocidas con cada planificador y controlador,
+planificar en segundo plano, objetivo sobre un obstáculo, objetivo encerrado (falla tras las
+recuperaciones), caja que aparece de golpe, grid móvil, cortes del sonar, cristal invisible (golpe),
+obstáculos de la cámara, exploración, entradas NaN y la acción (éxito, cancelación, preempción),
+además de regresiones de los fallos que encontró una batería de pruebas adversarias (grid móvil con
+planificación en segundo plano, deriva del objetivo, saltos de pose, objetivos re-publicados,
+nubes de puntos malformadas, golpes repetidos).
+No necesitan hardware.

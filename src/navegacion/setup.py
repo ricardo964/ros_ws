@@ -18,7 +18,7 @@ setup(
     zip_safe=True,
     maintainer="ricardo",
     maintainer_email="ricardo@todo.todo",
-    description="Grid navigation: occupancy grid from the ultrasonic sensor, A* planning and pure pursuit",
+    description="Grid navigation: log-odds grid, D* Lite / A*, regulated pure pursuit / DWA, recoveries",
     license="MIT",
     tests_require=["pytest"],
     entry_points={

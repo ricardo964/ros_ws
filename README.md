@@ -10,7 +10,7 @@ con un [SBC MotorShield](https://github.com/sbcshop/MotorShield):
 | `sensors` | Paquete `sensores`: velocidad angular de cada rueda (tacómetros IR), distancia del ultrasónico e IMU MPU-6050 | [docs/sensors.md](docs/sensors.md) |
 | `control` | Paquete `control`: `cmd_vel` → cinemática inversa → PWM (ruedas en lazo abierto, giro corregido con el gyro), y odometría con la orientación de la IMU (`odom` + TF) | [docs/control.md](docs/control.md) |
 | `localization` | Paquete `localizacion`: corrige la deriva de la odometría con la cámara (ORB, bag of words con KD-tree, triangulación y PnP) → TF `map → odom` | [docs/localization.md](docs/localization.md) |
-| `navigation` | Paquete `navegacion`: grid de ocupación con el ultrasónico, A* y seguimiento de la trayectoria → `cmd_vel` | [docs/navigation.md](docs/navigation.md) |
+| `navigation` | Paquete `navegacion`: grid log-odds (ultrasónico + puntos de la cámara), A*/D* Lite, regulated pure pursuit, recuperaciones y exploración → `cmd_vel` | [docs/navigation.md](docs/navigation.md) |
 
 ## Estructura
 
@@ -52,12 +52,19 @@ ros_ws/
 │   └── test/test_motor_driver.py
 ├── src/navegacion/                  ← paquete ament_python
 │   ├── navegacion/navigator.py      ← nodo navigator
-│   ├── navegacion/grid.py           ← grid de ocupación e inflado
-│   ├── navegacion/astar.py          ← A*
-│   ├── navegacion/follower.py       ← pure pursuit y giro en el sitio
+│   ├── navegacion/grid.py           ← grid log-odds, campo de distancias e inflado
+│   ├── navegacion/astar.py          ← A* (costes enteros, grafo compartido)
+│   ├── navegacion/dstar_lite.py     ← D* Lite (replanificación incremental)
+│   ├── navegacion/pathutils.py      ← objetivo a celda libre, suavizado any-angle
+│   ├── navegacion/follower.py       ← regulated pure pursuit y chequeo de colisiones
+│   ├── navegacion/dwa.py            ← Dynamic Window Approach (alternativa)
+│   ├── navegacion/recovery.py       ← recuperaciones (retroceder, girar, limpiar)
+│   ├── navegacion/exploration.py    ← exploración por fronteras
+│   ├── navegacion/planner_worker.py ← planificador en su propio hilo
 │   ├── config/navigation.yaml
 │   ├── launch/navigation.launch.py
-│   └── test/                        ← test_grid.py, test_astar.py, test_follower.py, test_navigator.py
+│   └── test/                        ← pruebas unitarias y del nodo con un mundo simulado (navsim.py)
+├── src/navegacion_interfaces/       ← paquete ament_cmake: acción NavigateTo
 └── src/sensores/                    ← paquete ament_python
     ├── sensores/tachometers.py      ← nodo tachometers (IR1, IR2)
     ├── sensores/ultrasonic.py       ← nodo ultrasonic
@@ -138,7 +145,7 @@ Publicados:
 | `cmd_vel` | `geometry_msgs/Twist` | Publicado por `navigation` mientras navega, 20 Hz |
 | `map`, `costmap` | `nav_msgs/OccupancyGrid` | Grid de ocupación y costes inflados (`navigation`), 1 Hz |
 | `plan` | `nav_msgs/Path` | Trayectoria actual (`navigation`) |
-| `navigation/status` | `std_msgs/String` | `idle`, `following`, `rotating`, `reached`, `failed: …` |
+| `navigation/status` | `std_msgs/String` | `idle`, `planning`, `following`, `rotating`, `recovering: …`, `reached`, `explored`, `failed: …` |
 
 Suscritos:
 
@@ -148,7 +155,9 @@ Suscritos:
 | `control/speed_limit` (`control`) | `std_msgs/Float64` | Límite de velocidad en tiempo real, % (0..100) |
 | `target` (`navigation`) | `geometry_msgs/Vector3` | Objetivo relativo al robot: `x` adelante, `y` izquierda (m), `z` = giro (rad) |
 | `goal_pose` (`navigation`) | `geometry_msgs/PoseStamped` | Objetivo absoluto en `odom` (RViz "2D Goal Pose") |
-| `navigation/cancel` (`navigation`) | `std_msgs/Empty` | Cancela la navegación |
+| `navigation/cancel` (`navigation`) | `std_msgs/Empty` | Cancela la navegación (y la exploración) |
+| `navigation/explore` (`navigation`) | `std_msgs/Empty` | Explora: va a las fronteras hasta que no quedan |
+| `navigate_to` (`navigation`) | acción `navegacion_interfaces/NavigateTo` | Objetivo con feedback, resultado y cancelación |
 
 Suscritos (`motor`):
 

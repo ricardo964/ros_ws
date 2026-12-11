@@ -3,7 +3,7 @@
 <package format="3">
   <name>navegacion</name>
   <version>0.1.0</version>
-  <description>Grid navigation: occupancy grid from the ultrasonic sensor, A* planning and pure pursuit path following</description>
+  <description>Grid navigation: log-odds occupancy grid (ultrasonic, camera points), D* Lite / A* planning, regulated pure pursuit / DWA, recoveries and frontier exploration</description>
   <maintainer email="ricardo@todo.todo">ricardo</maintainer>
   <license>MIT</license>
 
@@ -12,6 +12,9 @@
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>sensor_msgs_py</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>navegacion_interfaces</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
 
