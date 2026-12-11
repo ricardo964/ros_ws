@@ -1,0 +1,17 @@
+# Navigate to a pose (navigator node, action "navigate_to").
+#
+# frame_id "" or the navigator's frame (odom, or map with localization).
+# relative = true: x forward, y left (m) and theta = heading change (rad), from the robot's
+# current pose (like the "target" topic).
+string frame_id
+float64 x
+float64 y
+float64 theta
+bool relative
+---
+bool success
+string message                 # "reached", or why it failed / was canceled / preempted
+---
+string state                   # planning, following, rotating, recovering
+float64 distance_remaining     # m, straight line to the goal
+uint32 recoveries              # recovery behaviours run so far

@@ -57,9 +57,12 @@ services:
 
   navigation:
     <<: *ros
-    # navigation layer: occupancy grid from ultrasonic/range, A* and path following -> cmd_vel.
-    # Send goals on "target" (relative to the robot) or "goal_pose" (RViz). Pure ROS: no devices.
-    # localization:=true: navigate with the camera-corrected pose (map frame)
+    # navigation layer: log-odds grid (ultrasonic + camera points), D* Lite and regulated pure
+    # pursuit -> cmd_vel, with recoveries. Goals: "target" (relative to the robot), "goal_pose"
+    # (RViz) or the "navigate_to" action; "navigation/explore" explores. Pure ROS: no devices.
+    # localization:=true: navigate with the camera-corrected pose (map frame). It NEEDS the
+    # localization service running (no pose otherwise: goals are ignored, with a warning);
+    # without it use localization:=false.
     command: ros2 launch navegacion navigation.launch.py localization:=true
 
   localization:
