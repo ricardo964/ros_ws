@@ -147,7 +147,7 @@ eje y del sensor, que es el z del robot), con x = 0 e y = 0. El nodo publica esa
 ## Pruebas
 
 ```bash
-docker run --rm robotbox:latest python3 -m pytest src/sensores/test
+docker run --rm ghcr.io/ricardo964/robotbox:latest python3 -m pytest src/sensores/test
 ```
 
 Prueban los filtros (incluido Mahony), el driver del MPU-6050 y el nodo `imu` con un sensor

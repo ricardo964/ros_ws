@@ -8,6 +8,8 @@ src/usb_cam/
 
 # docker compose: generated per machine by docker/detect_devices.sh
 .env
+# runtime data of the containers (e.g. the trained bag-of-words vocabulary)
+data/
 
 # Python
 __pycache__/

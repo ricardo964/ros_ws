@@ -62,7 +62,7 @@ el PWM continuamente**, no una sola vez.
 ## Pruebas
 
 ```bash
-docker run --rm robotbox:latest bash -c "cd src/motor && python3 -m pytest test"
+docker run --rm ghcr.io/ricardo964/robotbox:latest bash -c "cd src/motor && python3 -m pytest test"
 ```
 
 Usan un GPIO simulado (no necesitan la Raspberry): arranque parado, PWM ignorado sin habilitar,
