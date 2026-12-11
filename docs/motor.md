@@ -1,69 +1,69 @@
-# Paquete `motor`
+# `motor` package
 
-Paquete `ament_python` que mueve los dos motores DC del
-[SBC MotorShield](https://github.com/sbcshop/MotorShield) con `RPi.GPIO` (numeración **BOARD**).
-Cada rueda tiene un pin de habilitación (EN), por el que va el PWM de velocidad, y dos pines de
-sentido.
+`ament_python` package that drives the two DC motors of the
+[SBC MotorShield](https://github.com/sbcshop/MotorShield) with `RPi.GPIO` (**BOARD** numbering).
+Each wheel has an enable pin (EN), which carries the speed PWM, and two direction pins.
 
-| Rueda | Motor | Habilitar (EN, PWM) | Adelante (F) | Atrás (R) |
+| Wheel | Motor | Enable (EN, PWM) | Forward (F) | Reverse (R) |
 |---|---|---|---|---|
-| Izquierda | MOTOR1 | pin 11 | pin 15 | pin 13 |
-| Derecha | MOTOR2 | pin 22 | pin 16 | pin 18 |
+| Left | MOTOR1 | pin 11 | pin 15 | pin 13 |
+| Right | MOTOR2 | pin 22 | pin 16 | pin 18 |
 
-## Lanzar
+## Launch
 
 ```bash
-./docker/detect_devices.sh > .env    # incluye RPI_LGPIO_REVISION
+./docker/detect_devices.sh > .env    # writes RPI_LGPIO_REVISION
 docker compose up -d motor
 docker compose logs -f motor
 ```
 
-Equivale a `ros2 launch motor motor.launch.py` (nodo `motor_driver`).
+Equivalent to `ros2 launch motor motor.launch.py` (node `motor_driver`).
 
-## Tópicos (suscritos)
+## Topics (subscribed)
 
-| Tópico | Tipo | Contenido |
+| Topic | Type | Content |
 |---|---|---|
-| `motor/pwm_left` | `std_msgs/Float64` | Rueda izquierda, % de PWM entre −100 y 100 |
-| `motor/pwm_right` | `std_msgs/Float64` | Rueda derecha, % de PWM entre −100 y 100 |
-| `motor/en_left` | `std_msgs/Bool` | Habilita la rueda izquierda |
-| `motor/en_right` | `std_msgs/Bool` | Habilita la rueda derecha |
+| `motor/pwm_left` | `std_msgs/Float64` | Left wheel, PWM % between −100 and 100 |
+| `motor/pwm_right` | `std_msgs/Float64` | Right wheel, PWM % between −100 and 100 |
+| `motor/en_left` | `std_msgs/Bool` | Enables the left wheel |
+| `motor/en_right` | `std_msgs/Bool` | Enables the right wheel |
 
-- Signo del PWM: **> 0 adelante** (pin F), **< 0 atrás** (pin R), 0 parado. Se limita a `max_pwm`.
-- **Los motores arrancan deshabilitados**: no se mueven hasta recibir `en_* = true`.
-- Deshabilitado o PWM 0: EN y los dos pines de sentido en bajo (rueda libre).
-- Al cambiar de sentido, los pines F y R se ponen en bajo antes de activar el nuevo: nunca están
-  los dos en alto a la vez.
+- PWM sign: **> 0 forward** (pin F), **< 0 backward** (pin R), 0 stop. Clamped to `max_pwm`.
+- **The motors start disabled**: they do not move until `en_* = true` arrives.
+- Disabled or PWM 0: EN and both direction pins low (coasting).
+- When the direction changes, F and R are both set low before the new one is raised: they are
+  never high at the same time.
 
 ```bash
 ros2 topic pub --once /motor/en_left std_msgs/msg/Bool "{data: true}"
 ros2 topic pub -r 10 /motor/pwm_left std_msgs/msg/Float64 "{data: 40.0}"
 ```
 
-## Bucle de control y watchdog
+## Control loop and watchdog
 
-A `rate_hz` (150 Hz) el nodo aplica el último comando a los pines; sólo escribe en el GPIO
-cuando el valor cambia. Si una rueda con PWM distinto de 0 no recibe `motor/pwm_*` durante
-`command_timeout` segundos, se detiene (watchdog): **quien controle los motores tiene que publicar
-el PWM continuamente**, no una sola vez.
+At `rate_hz` (150 Hz) the node applies the last command to the pins; it only writes to the GPIO
+when the value changes. If a wheel with a non-zero PWM receives no `motor/pwm_*` for
+`command_timeout` seconds, it stops (watchdog): **whoever drives the motors has to publish the PWM
+continuously**, not just once.
 
-## Parámetros — `config/motor.yaml`
+## Parameters — `config/motor.yaml`
 
-| Parámetro | Valor | Nota |
+| Parameter | Value | Note |
 |---|---|---|
-| `rate_hz` | 150.0 | Frecuencia del bucle de control |
-| `pwm_frequency_hz` | 1000 | Frecuencia del PWM en los pines EN |
-| `command_timeout` | 0.5 s | Watchdog (0 = desactivado) |
-| `max_pwm` | 100.0 | Límite del % de PWM |
+| `rate_hz` | 150.0 | Control loop rate |
+| `pwm_frequency_hz` | 1000 | PWM frequency on the EN pins |
+| `command_timeout` | 0.5 s | Watchdog (0 = off) |
+| `max_pwm` | 100.0 | PWM % limit |
 | `pin_en_left` / `pin_forward_left` / `pin_reverse_left` | 11 / 15 / 13 | MOTOR1 |
 | `pin_en_right` / `pin_forward_right` / `pin_reverse_right` | 22 / 16 / 18 | MOTOR2 |
-| `invert_left` / `invert_right` | `false` | Invierte el sentido si un motor está cableado al revés |
+| `invert_left` / `invert_right` | `false` | Reverses the direction if a motor is wired backwards |
 
-## Pruebas
+## Tests
 
 ```bash
 docker run --rm ghcr.io/ricardo964/robotbox:latest bash -c "cd src/motor && python3 -m pytest test"
 ```
 
-Usan un GPIO simulado (no necesitan la Raspberry): arranque parado, PWM ignorado sin habilitar,
-adelante / atrás, límite de PWM, deshabilitar, watchdog y que F y R nunca estén en alto a la vez.
+They use a simulated GPIO (no Raspberry Pi needed): stopped at startup, PWM ignored while
+disabled, forward / backward, PWM limit, disabling, watchdog, and F and R never high at the same
+time.

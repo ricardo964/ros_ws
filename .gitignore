@@ -3,13 +3,8 @@ build/
 install/
 log/
 
-# usb_cam is cloned here for native builds (the Docker image clones its own copy)
-src/usb_cam/
-
 # docker compose: generated per machine by docker/detect_devices.sh
 .env
-# runtime data of the containers (e.g. the trained bag-of-words vocabulary)
-data/
 
 # Python
 __pycache__/

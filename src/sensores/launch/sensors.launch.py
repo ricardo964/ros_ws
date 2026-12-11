@@ -17,8 +17,8 @@ def generate_launch_description():
         DeclareLaunchArgument("config", default_value=default_config,
                               description="Parameters YAML"),
         DeclareLaunchArgument("tachometers", default_value="false",
-                              description="Start the tachometers node (control no longer uses "
-                                          "it: the IR tachometers do not work)"),
+                              description="Start the tachometers node (off by default: "
+                                          "the IR tachometers do not work)"),
         # wheel/left/angular_velocity, wheel/right/angular_velocity (std_msgs/Float64, rad/s)
         Node(package="sensores", executable="tachometers", name="tachometers",
              output="screen", parameters=[config],
