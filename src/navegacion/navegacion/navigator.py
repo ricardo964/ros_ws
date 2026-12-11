@@ -1,10 +1,10 @@
 """Grid navigation: occupancy grid from the ultrasonic sensor (and optionally the camera), path
-planning (D* Lite or A*), path following (regulated pure pursuit or DWA) and recoveries.
+planning (A* or D* Lite), path following (regulated pure pursuit or DWA) and recoveries.
 
 This is the navigation layer: it decides where to go and sends body velocities (cmd_vel) to the
 control layer, which turns them into wheel speeds. It only needs the robot pose (odom).
 
-    target / goal_pose / navigate_to ──► planner thread (D* Lite) ──► plan ──► RPP / DWA ──► cmd_vel
+    target / goal_pose / navigate_to ──► planner thread (A* / D* Lite) ──► plan ──► RPP / DWA ──► cmd_vel
                                               ▲                                 ▲  ▲
     ultrasonic/range ──► log-odds grid ──► cost map + distance field ──────────┘  │ odom (pose)
     localization/map_points (camera) ──┘      │ obstacle on the plan ──► replan
@@ -40,6 +40,7 @@ what is ahead, so obstacles are discovered while driving and the path is re-plan
 
 import array
 import math
+import sys
 import threading
 import time
 from collections import deque
@@ -134,7 +135,7 @@ class Navigator(Node):
         self.robot_radius = p("robot_radius", 0.12).value
         self.inflation_radius = max(p("inflation_radius", 0.25).value, self.robot_radius)
         self.cost_weight = p("cost_weight", 3.0).value
-        self.planner = p("planner", "dstar_lite").value
+        self.planner = p("planner", "astar").value
         if self.planner not in ("dstar_lite", "astar"):
             raise ValueError(f"planner must be dstar_lite or astar, not '{self.planner}'")
         self.smooth_path = p("smooth_path", True).value
@@ -145,6 +146,8 @@ class Navigator(Node):
         # ultrasonic sensor: pose in base_link (x forward, y left, yaw) and use
         self.sonar_pose = p("sonar_pose", [0.08, 0.0, 0.0]).value
         self.sonar_max_range = p("sonar_max_range", 1.5).value
+        if not (math.isfinite(self.sonar_max_range) and self.sonar_max_range > 0.0):
+            raise ValueError("sonar_max_range must be a finite distance > 0")
         self.sonar_half_angle = p("sonar_half_angle", 0.13).value
         self.sonar_timeout = p("sonar_timeout", 0.5).value
         self.sonar_delay = p("sonar_delay", 0.07).value
@@ -155,6 +158,7 @@ class Navigator(Node):
         self.blocked_timeout = p("blocked_timeout", 3.0).value
         # bump detection with the IMU (0 = off)
         self.bump_acceleration = p("bump_acceleration", 6.0).value
+        self.max_bumps = p("max_bumps", 5).value
         # camera obstacles (triangulated points of the visual localizer)
         self.camera_obstacles = p("camera_obstacles", False).value
         self.camera_min_height = p("camera_min_height", 0.03).value
@@ -208,7 +212,8 @@ class Navigator(Node):
         self.pose = None
         self.angular_speed = 0.0
         self.pose_history = deque(maxlen=200)   # (stamp s, Pose) for the sonar delay
-        self.goal = None          # (x, y, theta) in odom_frame
+        self.goal = None          # (x, y, theta) in odom_frame (moved off obstacles if needed)
+        self.requested_goal = None  # the goal as requested: every snap starts from it
         self.goal_id = 0          # incremented by every new goal and cancel
         self.state = IDLE
         self.reason = ""
@@ -226,6 +231,7 @@ class Navigator(Node):
         self.recovery_count = 0
         self.recovery_ref_distance = math.inf
         self.last_bump = -math.inf
+        self.bump_count = 0
         self.planning_since = None
         self.last_plan_request = -math.inf
         self.plan_token = 0
@@ -240,6 +246,10 @@ class Navigator(Node):
         self.dstar = DStarLite(self.grid.width, self.grid.height, self.cost_weight)
         self.dstar_epoch = 0
         self.worker = PlannerWorker(self._plan_job, background=plan_in_background)
+        if plan_in_background:
+            # the planner thread holds the GIL in 5 ms slices by default: the 20 Hz loop would
+            # wait for it several times per cycle. Shorter slices keep the loop responsive.
+            sys.setswitchinterval(0.001)
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.cmd_pub = self.create_publisher(Twist, "cmd_vel", 10)
@@ -302,11 +312,14 @@ class Navigator(Node):
                 self.pose_history.clear()   # time went backwards (bag loop, sim reset)
             self.pose_history.append((stamp, pose))
 
-    def _pose_at(self, stamp: float) -> Pose:
-        """Robot pose at a time (interpolated from the odometry), else the latest pose."""
+    def _pose_at(self, stamp: float):
+        """Robot pose at a time (interpolated from the odometry), else the latest pose.
+        None if the stamp is older than the odometry history (the reading is stale)."""
         history = self.pose_history
         if stamp <= 0.0 or len(history) < 2 or stamp >= history[-1][0]:
             return self.pose
+        if stamp < history[0][0] - 0.05:
+            return None
         if stamp <= history[0][0]:
             return history[0][1]
         for (t0, p0), (t1, p1) in zip(reversed(list(history)[:-1]), reversed(history)):
@@ -337,6 +350,10 @@ class Navigator(Node):
         if abs(self.angular_speed) > self.mapping_max_angular:
             return  # the reading's direction is too uncertain while turning fast
         pose = self._pose_at(stamp_seconds(msg.header.stamp) - self.sonar_delay)
+        if pose is None:
+            self.get_logger().warning("stale ultrasonic reading not mapped",
+                                      throttle_duration_sec=5.0)
+            return
         x, y, heading = self._sonar_origin(pose)
         self.grid.update_range(x, y, heading, distance, self.sonar_half_angle,
                                self.sonar_max_range)
@@ -351,10 +368,15 @@ class Navigator(Node):
                 or self.state not in (FOLLOWING, RECOVERING) or now - self.last_bump < 1.0):
             return
         self.last_bump = now
-        direction = 1.0 if v > 0.0 else -1.0
-        reach = direction * (self.robot_radius + 0.5 * self.grid.resolution)
-        self.grid.set_occupied(self.pose.x + reach * math.cos(self.pose.theta),
-                               self.pose.y + reach * math.sin(self.pose.theta))
+        # the impact decelerates the robot: the contact is opposite to the acceleration
+        # (an off-axis corner is marked where it is, not straight ahead)
+        contact = math.atan2(-msg.vector.y, -msg.vector.x)
+        if math.cos(normalize_angle(contact - self.pose.theta)) * v < 0.0:
+            contact = self.pose.theta if v > 0.0 else self.pose.theta + math.pi
+        reach = self.robot_radius + 0.5 * self.grid.resolution
+        for offset in (-0.3, 0.0, 0.3):   # the contact point is uncertain: a short arc
+            self.grid.set_occupied(self.pose.x + reach * math.cos(contact + offset),
+                                   self.pose.y + reach * math.sin(contact + offset))
         self._update_costs()
         self.get_logger().warning(f"bump ({a:.1f} m/s^2): obstacle marked")
         self._publish_cmd(0.0, 0.0)
@@ -362,6 +384,12 @@ class Navigator(Node):
             self.recovery = None  # the recovery itself hit something: stop it, re-plan
             self._request_plan(urgent=True)
         else:
+            self.bump_count += 1
+            if self.bump_count > self.max_bumps:
+                self._finish(FAILED, f"bumped {self.bump_count} times")
+                return
+            # backing up after a bump does not use up the recovery sequence: the contact is
+            # mapped now, so the next plan goes around it (max_bumps stops a loop)
             self._start_recovery("bumped into an obstacle", kind="backup" if v > 0 else "spin")
 
     @locked
@@ -375,8 +403,13 @@ class Navigator(Node):
                 self.warned_points_frame = True
             return
         from sensor_msgs_py import point_cloud2
-        points = point_cloud2.read_points_numpy(msg, field_names=("x", "y", "z"),
-                                                skip_nans=True)
+        try:
+            points = np.asarray(point_cloud2.read_points_numpy(
+                msg, field_names=("x", "y", "z"), skip_nans=True), float).reshape(-1, 3)
+        except Exception as error:  # a malformed cloud must not kill the node
+            self.get_logger().warning(f"malformed map_points ignored: {error!r}",
+                                      throttle_duration_sec=5.0)
+            return
         if self.pose is None or len(points) == 0:
             self.grid.set_extra_obstacles([], [])
             return
@@ -438,16 +471,26 @@ class Navigator(Node):
             return False
         if not exploring:
             self.exploring = False
+        theta = normalize_angle(theta)
+        if (self.state in ACTIVE and self.requested_goal is not None
+                and math.hypot(x - self.requested_goal[0], y - self.requested_goal[1]) < 0.02
+                and abs(normalize_angle(theta - self.requested_goal[2])) < 0.02):
+            return True   # the same goal again (e.g. republished): keep going
+        if self.state in ACTIVE:
+            self._publish_cmd(0.0, 0.0)   # preempted while moving: stop until the new plan
         self.goal_id += 1
-        self.goal = (x, y, normalize_angle(theta))
+        self.goal = (x, y, theta)
+        self.requested_goal = self.goal
         self.get_logger().info(f"goal x={x:.2f} y={y:.2f} theta={math.degrees(theta):.0f}°")
         self.follower.set_path([])
         self.recovery = None
         self.recovery_index = 0
         self.recovery_count = 0
         self.recovery_ref_distance = math.inf
+        self.bump_count = 0
         self.blocked_since = None
         self.rotation_error = None
+        self.planning_since = None
         if not self._fit_grid(x, y):
             self._finish(FAILED, "goal outside the grid")
             return False
@@ -461,11 +504,20 @@ class Navigator(Node):
             return True
         if not self.rolling_grid:
             return False
-        margin = min(self.roll_margin, 0.25 * self.grid.width * self.grid.resolution)
-        cx, cy = (x + self.pose.x) / 2.0, (y + self.pose.y) / 2.0
-        self._recentre(cx, cy)
-        return (self.grid.contains(x, y, margin * 0.5)
-                and self.grid.contains(self.pose.x, self.pose.y, margin * 0.5))
+        if not self._fits(x, y):
+            return False
+        self._recentre((x + self.pose.x) / 2.0, (y + self.pose.y) / 2.0)
+        return self.grid.contains(x, y) and self.grid.contains(self.pose.x, self.pose.y)
+
+    def _margin(self):
+        return min(self.roll_margin, 0.25 * self.grid.width * self.grid.resolution)
+
+    def _fits(self, x, y) -> bool:
+        """True if a grid centred between the robot and (x, y) holds both, roll_margin away
+        from its edges (so the grid does not have to move again on the way)."""
+        half_w = self.grid.width * self.grid.resolution / 2.0 - self._margin()
+        half_h = self.grid.height * self.grid.resolution / 2.0 - self._margin()
+        return abs(x - self.pose.x) / 2.0 <= half_w and abs(y - self.pose.y) / 2.0 <= half_h
 
     def _recentre(self, cx, cy):
         res = self.grid.resolution
@@ -481,19 +533,16 @@ class Navigator(Node):
         """Keep the robot (and the goal, when it fits) away from the grid edges."""
         if not self.rolling_grid or self.pose is None:
             return
-        margin = min(self.roll_margin, 0.25 * self.grid.width * self.grid.resolution)
-        if self.grid.contains(self.pose.x, self.pose.y, margin):
+        if self.grid.contains(self.pose.x, self.pose.y, self._margin()):
             return
         cx, cy = self.pose.x, self.pose.y
-        if self.goal is not None and self.state in ACTIVE:
-            mx, my = (self.goal[0] + cx) / 2.0, (self.goal[1] + cy) / 2.0
-            half_w = self.grid.width * self.grid.resolution / 2.0 - margin
-            half_h = self.grid.height * self.grid.resolution / 2.0 - margin
-            if abs(self.goal[0] - mx) <= half_w and abs(self.goal[1] - my) <= half_h:
-                cx, cy = mx, my
+        active = self.goal is not None and self.state in ACTIVE
+        if active and self._fits(self.goal[0], self.goal[1]):
+            cx, cy = (self.goal[0] + cx) / 2.0, (self.goal[1] + cy) / 2.0
+        epoch = self.epoch
         self._recentre(cx, cy)
-        if self.state == FOLLOWING:
-            self._request_plan(urgent=True)
+        if self.epoch != epoch and self.state in (PLANNING, FOLLOWING):
+            self._request_plan(urgent=True)   # the plan in flight was for the old grid
 
     def _update_costs(self):
         distance = self.grid.distance_field(self.inflation_radius)
@@ -505,7 +554,7 @@ class Navigator(Node):
         """Ask the planner thread for a path from the robot to the goal."""
         now = time.monotonic()
         start = self.grid.world_to_cell(self.pose.x, self.pose.y)
-        goal = self.grid.world_to_cell(self.goal[0], self.goal[1])
+        goal = self.grid.world_to_cell(self.requested_goal[0], self.requested_goal[1])
         if start is None:
             self._finish(FAILED, "robot outside the grid")
             return
@@ -528,7 +577,8 @@ class Navigator(Node):
         """Runs in the planner thread: only touches the request and the planner state."""
         width, height = request["width"], request["height"]
         cost = as_list(request["cost"])
-        goal = nearest_free(cost, width, height, request["goal"], request["snap_cells"])
+        goal = nearest_free(cost, width, height, request["goal"], request["snap_cells"],
+                            reachable_from=request["start"])
         result = {"token": request["token"], "goal_id": request["goal_id"],
                   "epoch": request["epoch"], "cells": None, "goal_cell": goal,
                   "requested_goal": request["goal"], "error": None}
@@ -564,12 +614,13 @@ class Navigator(Node):
                 self._start_recovery(reason)
             return
         cells = result["cells"]
-        gx, gy = self.goal[0], self.goal[1]
+        gx, gy = self.requested_goal[0], self.requested_goal[1]
         if result["goal_cell"] != result["requested_goal"]:
             gx, gy = self.grid.cell_to_world(*result["goal_cell"])
-            self.get_logger().info(
-                f"goal moved to the nearest free cell ({gx:.2f}, {gy:.2f})")
-            self.goal = (gx, gy, self.goal[2])
+            if (gx, gy) != self.goal[:2]:
+                self.get_logger().info(
+                    f"goal moved to the nearest free cell ({gx:.2f}, {gy:.2f})")
+        self.goal = (gx, gy, self.goal[2])
         points = [self.grid.cell_to_world(i, j) for i, j in cells[1:-1]]
         path = densify([(self.pose.x, self.pose.y)] + points + [(gx, gy)],
                        self.grid.resolution)
@@ -673,7 +724,7 @@ class Navigator(Node):
         if (self.state == FOLLOWING and self.replan_period > 0.0
                 and now - self.last_plan_request >= self.replan_period
                 and not self.worker.busy()):
-            self._request_plan()   # D* Lite: cheap; finds shorter paths when obstacles go
+            self._request_plan()   # finds shorter paths when obstacles go
         self._poll_plan()
         if self.state not in ACTIVE:
             return
@@ -712,7 +763,13 @@ class Navigator(Node):
                 self._publish_cmd(*command)
                 return
 
-        # ROTATING: turn in place to the goal heading
+        # ROTATING: turn in place to the goal heading, if still at the goal (the pose can jump
+        # with a localization correction: then drive there again)
+        if self._distance_to_goal() > 3.0 * self.follower.cfg.goal_tolerance:
+            self.get_logger().info("pose moved away from the goal: re-planning")
+            self._set_state(PLANNING)
+            self._request_plan(urgent=True)
+            return
         error = normalize_angle(self.goal[2] - self.pose.theta)
         tolerance = self.follower.cfg.angle_tolerance
         overshoot = (self.rotation_error is not None and error * self.rotation_error < 0.0
@@ -766,7 +823,8 @@ class Navigator(Node):
             return v, w
         # the goal is closer than where the robot's body would touch the obstacle
         contact = distance + self.sonar_pose[0] - self.robot_radius
-        if self.follower.distance_to_end(self.pose) < contact - 0.01:
+        # (the robot stops within goal_tolerance; the collision check guards the body)
+        if self.follower.distance_to_end(self.pose) <= contact + self.follower.cfg.goal_tolerance:
             return max(self.follower.cfg.min_linear, min(v, 0.5 * v)), w
         if distance > self.stop_distance:
             scale = (distance - self.stop_distance) / (self.slow_distance - self.stop_distance)

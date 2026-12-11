@@ -286,3 +286,81 @@ def test_action_is_preempted_by_a_topic_goal(factory):
     send_target(node, 0.5, 0.0, 0.0)
     thread.join(5.0)
     assert handle.outcome == "aborted" and "preempted" in result["r"].message
+
+
+# --- regressions found by adversarial testing --------------------------------------------
+
+def test_background_planning_near_the_grid_edge(factory):
+    """The first tick moves the grid (epoch change): the plan in flight must be re-requested."""
+    node = factory(plan_in_background=True)
+    node.sim["x"] = 2.3                               # within roll_margin of the edge
+    send_target(node, 0.5, 0.0, 0.0)
+    node.worker.wait_idle()
+    run(node, 20.0, background=True)
+    assert node.state == "reached" and at_goal(node, 2.8, 0.0)
+
+
+def test_goal_does_not_drift_on_replans(factory):
+    node = factory()
+    walls = [(0.9, -1.0, 1.0, 1.0)]
+    send_target(node, 0.98, 0.3, 0.0)                 # on the wall: snapped
+    run(node, 40.0, walls)
+    assert node.state == "reached"
+    assert math.hypot(node.goal[0] - 0.98, node.goal[1] - 0.3) <= 0.3
+
+
+def test_pose_jump_while_rotating_drives_back(factory):
+    node = factory()
+    send_target(node, 0.5, 0.0, math.pi / 2)
+    while node.state != "rotating":
+        run(node, 0.05, until=())
+    node.sim["x"] += 0.5                              # localization correction
+    run(node, 30.0)
+    assert node.state == "reached" and at_goal(node, 0.5, 0.0)
+
+
+def test_goal_limit_with_the_rolling_grid_is_consistent(factory):
+    node = factory()
+    send_target(node, 4.5, 0.0, 0.0)                  # 6 m grid, 1 m margins: max 4 m
+    assert node.state == "failed"
+    node2 = factory()
+    send_target(node2, 4.0, 0.0, 0.0)
+    run(node2, 60.0)
+    assert node2.state == "reached"
+
+
+def test_republished_goal_keeps_planning(factory):
+    node = factory(plan_in_background=True, target_relative=False)
+    for _ in range(40):
+        send_target(node, 1.0, 0.0, 0.0)              # the same goal, 20 times a second
+        run(node, 0.05, until=(), background=True)
+    assert node.goal_id == 1 and node.state == "following"
+
+
+def test_preempting_goal_stops_the_robot(factory):
+    node = factory(plan_in_background=True)
+    send_target(node, 1.0, 0.0, 0.0)
+    node.worker.wait_idle()
+    run(node, 1.0, until=(), background=True)
+    assert node.sim["v"] > 0.0
+    node.worker.plan_fn = lambda request: None       # the next plan never arrives
+    node.worker.background = False
+    send_target(node, 0.0, 1.0, 0.0)
+    assert node.sim["v"] == 0.0
+
+
+def test_malformed_point_cloud_is_ignored(factory):
+    node = factory(camera_obstacles=True)
+    send_odom(node)
+    bad = cloud([(0.8, 0.0, 0.1)] * 4)
+    bad.width = 100                                   # more points than data
+    callbacks(node)["/localization/map_points"](bad)
+    assert not node.grid.extra.any()
+
+
+def test_repeated_bumps_give_up(factory):
+    node = factory(max_bumps=2)
+    send_target(node, 1.5, 0.0, 0.0)
+    box = (0.4, -2.0, 0.5, 2.0)                       # invisible wall across the way
+    run(node, 120.0, [box], sonar=lambda sim: math.inf)
+    assert node.state == "failed" and "bumped" in node.reason

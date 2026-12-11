@@ -190,3 +190,13 @@ def test_frontiers():
     mask = grid.frontier_mask()
     assert mask.any()
     assert not mask[cell(grid, 0.9, 0.9)[1], cell(grid, 0.9, 0.9)[0]]
+
+
+def test_degenerate_inputs_do_not_raise():
+    grid = make_grid()
+    grid.update_range(0.0, 0.0, 0.0, math.inf, 0.13, math.inf)
+    assert grid.obstacle_distance(0.0, 0.0, 0.0, 0.13, math.inf) == math.inf
+    assert grid.obstacle_distance(math.nan, 0.0, 0.0, 0.13, 1.0) == math.inf
+    grid.set_extra_obstacles([math.nan, math.inf, 1e300], [0.0, 0.0, 0.0])
+    grid.forget_uncertain(math.nan, 0.0, 1.0)
+    assert not grid.known.any() and not grid.extra.any()

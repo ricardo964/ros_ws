@@ -7,38 +7,54 @@ cell of the grid path it replaces: smoothing never trades clearance for length.
 """
 
 import math
-from collections import deque
 
 from navegacion.astar import as_list
 from navegacion.grid import LETHAL, OBSTACLE
 
 
-def nearest_free(cost, width, height, cell, max_cells: int):
-    """Closest cell (BFS, 8-connected) to `cell` whose cost is < LETHAL, within max_cells
-    steps, or None. A goal on or right next to an obstacle is moved here."""
+def reachable_cells(cost, width, height, start):
+    """Cells reachable from start (8-connected, cost < LETHAL; a LETHAL start may leave)."""
+    seen = {start}
+    stack = [start]
+    while stack:
+        i, j = stack.pop()
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                n = (i + di, j + dj)
+                if (n not in seen and 0 <= n[0] < width and 0 <= n[1] < height
+                        and cost[n[1] * width + n[0]] < LETHAL):
+                    seen.add(n)
+                    stack.append(n)
+    return seen
+
+
+def nearest_free(cost, width, height, cell, max_cells: int, reachable_from=None):
+    """Closest cell to `cell` whose cost is < LETHAL, within max_cells steps, or None.
+
+    A goal on or right next to an obstacle is moved here. With reachable_from (the robot's
+    cell), only cells the robot can reach count: a goal on a wall moves to the robot's side
+    of it, not behind it.
+    """
     cost = as_list(cost)
     if cell is None or not (0 <= cell[0] < width and 0 <= cell[1] < height):
         return None
     if cost[cell[1] * width + cell[0]] < LETHAL:
         return cell
-    seen = {cell}
-    queue = deque([(cell, 0)])
+    reachable = None
+    if reachable_from is not None and 0 <= reachable_from[0] < width \
+            and 0 <= reachable_from[1] < height:
+        reachable = reachable_cells(cost, width, height, reachable_from)
     best, best_d = None, math.inf
-    while queue:
-        (i, j), steps = queue.popleft()
-        if steps > max_cells:
-            break
-        if cost[j * width + i] < LETHAL:
-            d = math.hypot(i - cell[0], j - cell[1])
-            if d < best_d:
+    for dj in range(-max_cells, max_cells + 1):
+        for di in range(-max_cells, max_cells + 1):
+            i, j = cell[0] + di, cell[1] + dj
+            if not (0 <= i < width and 0 <= j < height) or cost[j * width + i] >= LETHAL:
+                continue
+            if reachable is not None and (i, j) not in reachable:
+                continue
+            d = math.hypot(di, dj)
+            if d <= max_cells and d < best_d:
                 best, best_d = (i, j), d
-            continue
-        for di in (-1, 0, 1):
-            for dj in (-1, 0, 1):
-                n = (i + di, j + dj)
-                if n not in seen and 0 <= n[0] < width and 0 <= n[1] < height:
-                    seen.add(n)
-                    queue.append((n, steps + 1))
     return best
 
 

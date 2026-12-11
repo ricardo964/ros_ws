@@ -137,7 +137,8 @@ class OccupancyGrid2D:
         """Replace the extra obstacle layer with the cells holding >= min_points points."""
         xs, ys = np.asarray(xs, float).ravel(), np.asarray(ys, float).ravel()
         mask = np.zeros_like(self.extra)
-        ok = np.isfinite(xs) & np.isfinite(ys)
+        limit = 1e6   # beyond any grid; also avoids integer overflow in the cast below
+        ok = np.isfinite(xs) & np.isfinite(ys) & (np.abs(xs) < limit) & (np.abs(ys) < limit)
         i = np.floor((xs[ok] - self.origin_x) / self.resolution).astype(np.int64)
         j = np.floor((ys[ok] - self.origin_y) / self.resolution).astype(np.int64)
         inside = (i >= 0) & (i < self.width) & (j >= 0) & (j < self.height)
@@ -157,6 +158,8 @@ class OccupancyGrid2D:
         many times stay. Used by the recovery behaviours.
         """
         keep_above = self.log_odds_max / 2.0 if keep_above is None else keep_above
+        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(radius)):
+            return
         window = self._window(x, y, radius)
         if window is None:
             return
@@ -214,7 +217,7 @@ class OccupancyGrid2D:
         """
         if not (math.isfinite(x0) and math.isfinite(y0) and math.isfinite(heading)):
             return
-        if math.isnan(distance) or distance < 0.0 or max_range <= 0.0:
+        if math.isnan(distance) or distance < 0.0 or not 0.0 < max_range < 1e3:
             return
         hit = math.isfinite(distance) and distance <= max_range
         band = 0.75 * self.resolution  # half thickness of the arc where the echo came from
@@ -250,6 +253,9 @@ class OccupancyGrid2D:
         A "virtual range": what the sensor should see according to the map, used when the
         real sensor gets no echo.
         """
+        if not (math.isfinite(x0) and math.isfinite(y0) and math.isfinite(heading)
+                and 0.0 < max_range < 1e3):
+            return math.inf
         cone = self._cone(x0, y0, heading, max(0.0, half_angle), max_range)
         if cone is None:
             return math.inf

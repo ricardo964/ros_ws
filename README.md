@@ -10,7 +10,7 @@ con un [SBC MotorShield](https://github.com/sbcshop/MotorShield):
 | `sensors` | Paquete `sensores`: velocidad angular de cada rueda (tacómetros IR), distancia del ultrasónico e IMU MPU-6050 | [docs/sensors.md](docs/sensors.md) |
 | `control` | Paquete `control`: `cmd_vel` → cinemática inversa → PWM (ruedas en lazo abierto, giro corregido con el gyro), y odometría con la orientación de la IMU (`odom` + TF) | [docs/control.md](docs/control.md) |
 | `localization` | Paquete `localizacion`: corrige la deriva de la odometría con la cámara (ORB, bag of words con KD-tree, triangulación y PnP) → TF `map → odom` | [docs/localization.md](docs/localization.md) |
-| `navigation` | Paquete `navegacion`: grid log-odds (ultrasónico + puntos de la cámara), D* Lite, regulated pure pursuit, recuperaciones y exploración → `cmd_vel` | [docs/navigation.md](docs/navigation.md) |
+| `navigation` | Paquete `navegacion`: grid log-odds (ultrasónico + puntos de la cámara), A*/D* Lite, regulated pure pursuit, recuperaciones y exploración → `cmd_vel` | [docs/navigation.md](docs/navigation.md) |
 
 ## Estructura
 

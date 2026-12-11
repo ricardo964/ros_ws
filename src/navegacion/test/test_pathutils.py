@@ -48,3 +48,14 @@ def test_densify():
     assert points[0] == (0.0, 0.0) and points[-1] == (0.1, 0.1)
     assert len(points) == 5
     assert densify([(1.0, 1.0)], 0.05) == [(1.0, 1.0)]
+
+
+def test_goal_on_a_wall_moves_to_the_robots_side():
+    grid = OccupancyGrid2D(40, 40, 0.05, 0.0, 0.0)
+    for k in range(40):
+        grid.set_occupied(1.0, k * 0.05)                      # wall at x = 1 m
+    cost = grid.cost_map(0.12, 0.25)
+    wall = grid.world_to_cell(1.0, 1.0)
+    left = nearest_free(cost, 40, 40, wall, 10, reachable_from=(2, 20))
+    right = nearest_free(cost, 40, 40, wall, 10, reachable_from=(37, 20))
+    assert left[0] < wall[0] < right[0]

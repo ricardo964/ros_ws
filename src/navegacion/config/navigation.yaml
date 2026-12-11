@@ -23,7 +23,7 @@ navigator:
     occupied_threshold: 65      # % occupied probability
 
     # planning
-    planner: dstar_lite         # dstar_lite (incremental) | astar
+    planner: astar              # astar | dstar_lite (incremental: cheaper repairs, costlier first search)
     smooth_path: true           # any-angle shortcuts that keep the clearance
     replan_period: 1.0          # s, periodic re-plan from the current pose (0 = only if blocked)
     plan_in_background: true    # plan in a thread (the control loop never waits)
@@ -48,6 +48,7 @@ navigator:
     # bumps: horizontal acceleration spike (imu/acc) while moving = collision (0 = off).
     # Check the vibration level of imu/acc while driving and keep this well above it.
     bump_acceleration: 6.0      # m/s^2
+    max_bumps: 5                # bumps per goal before giving up
 
     # camera obstacles: triangulated points of the visual localizer (map frame: the launch
     # enables it with localization:=true)
