@@ -15,6 +15,7 @@ import time
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.experimental import EventsExecutor
 from std_msgs.msg import Bool, Float64
 
 import RPi.GPIO as GPIO
@@ -128,7 +129,11 @@ def main(args=None):
     rclpy.init(args=args)
     node = MotorDriver()
     try:
-        rclpy.spin(node)
+        # EventsExecutor: ~3x less CPU than the default executor (measured with
+        # base_controller under a 150 Hz IMU), which matters on the Raspberry Pi
+        executor = EventsExecutor()
+        executor.add_node(node)
+        executor.spin()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
