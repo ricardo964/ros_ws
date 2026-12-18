@@ -3,13 +3,14 @@
 program       = { landmark_decl } { statement } ;
 landmark_decl = "landmark" IDENT "=" "aruco" "(" kv { "," kv } ")" ;
 kv            = ("id"|"heading"|"tol"|"rot"|"size") "=" NUMBER ;
-statement     = move | turn | face | wait | repeat | "halt" ;
-move          = "move" IDENT direction "stop" NUMBER [ "then" (turn | face) ] ;
+statement     = move | turn | face | wait | repeat | loop | "halt" ;
+move          = "move" IDENT direction "stop" NUMBER [ "tol" NUMBER ] [ "then" (turn | face) ] ;
 direction     = "forward" ;                  (the parser also accepts "backward", rejected later)
 turn          = "turn" SIGNED_NUMBER ;
 face          = "face" SIGNED_NUMBER ;
 wait          = "wait" NUMBER ;
 repeat        = "repeat" INTEGER "{" { statement } "}" ;
+loop          = "loop" "{" { statement } "}" ;      (forever; the compiler checks where it is)
 
 The parser does not stop at the first error: it records it, skips to the next statement and
 goes on, so every syntax error is reported at once (line:column).
@@ -18,9 +19,9 @@ goes on, so every syntax error is reported at once (line:column).
 import re
 from dataclasses import dataclass, field
 
-KEYWORDS = {"landmark", "aruco", "move", "forward", "backward", "stop", "then", "turn", "face",
-            "wait", "repeat", "halt"}
-STATEMENT_KEYWORDS = {"landmark", "move", "turn", "face", "wait", "repeat", "halt"}
+KEYWORDS = {"landmark", "aruco", "move", "forward", "backward", "stop", "tol", "then", "turn",
+            "face", "wait", "repeat", "loop", "halt"}
+STATEMENT_KEYWORDS = {"landmark", "move", "turn", "face", "wait", "repeat", "loop", "halt"}
 LANDMARK_KEYS = ("id", "heading", "tol", "rot", "size")
 SYMBOLS = set("=(),{}")
 TOKEN_RE = re.compile(r"""
@@ -96,6 +97,7 @@ class Move:
     stop: Number       # metres, camera distance
     then: Turn | Face | None
     pos: Pos
+    tol: Number | None = None   # metres: arrived within stop +- tol (None: the default)
 
 
 @dataclass
@@ -112,11 +114,17 @@ class Repeat:
 
 
 @dataclass
+class Loop:
+    body: list["Statement"]
+    pos: Pos
+
+
+@dataclass
 class Halt:
     pos: Pos
 
 
-Statement = Move | Turn | Face | Wait | Repeat | Halt
+Statement = Move | Turn | Face | Wait | Repeat | Loop | Halt
 
 
 @dataclass
@@ -237,7 +245,7 @@ class Parser:
                             decl.pos, "landmark declarations must come before the statements"))
                     program.landmarks.append(decl)
                 elif self._is("}"):
-                    raise self._error("'}' without a matching 'repeat {'")
+                    raise self._error("'}' without a matching 'repeat {' or 'loop {'")
                 else:
                     program.statements.append(self._statement())
                     seen_statement = True
@@ -284,9 +292,12 @@ class Parser:
                 return Wait(self._number("a time in seconds"), start.pos)
             if token.text == "repeat":
                 return self._repeat()
+            if token.text == "loop":
+                start = self._advance()
+                return Loop(self._block("loop", start), start.pos)
             if token.text == "halt":
                 return Halt(self._advance().pos)
-        raise self._error("expected a statement (move, turn, face, wait, repeat, halt)")
+        raise self._error("expected a statement (move, turn, face, wait, repeat, loop, halt)")
 
     def _turn(self) -> Turn:
         start = self._expect("turn")
@@ -305,6 +316,10 @@ class Parser:
         self._advance()
         self._expect("stop")
         stop = self._number("a stop distance in metres")
+        tol: Number | None = None
+        if self._is("tol"):
+            self._advance()
+            tol = self._number("a stop tolerance in metres")
         then: Turn | Face | None = None
         if self._is("then"):
             self._advance()
@@ -315,16 +330,20 @@ class Parser:
             else:
                 raise self._error("expected 'turn' or 'face' after 'then'")
         return Move(landmark.text, landmark.pos, direction.text, direction.pos, stop, then,
-                    start.pos)
+                    start.pos, tol)
 
     def _repeat(self) -> Repeat:
         start = self._expect("repeat")
         count = self._number("a repeat count", integer=True)
+        return Repeat(count, self._block("repeat", start), start.pos)
+
+    def _block(self, keyword: str, start: Token) -> list[Statement]:
+        """'{' { statement } '}' of a repeat or loop."""
         self._expect("{")
         body: list[Statement] = []
         while not self._is("}"):
             if self.tok.kind == "eof":
-                raise self._error(f"'repeat' at {start.pos} is missing its '}}'")
+                raise self._error(f"'{keyword}' at {start.pos} is missing its '}}'")
             if self._is("landmark"):
                 raise self._error("landmark declarations must come before the statements")
             statement_start = self.i
@@ -334,7 +353,7 @@ class Parser:
                 self.diagnostics.append(error.diagnostic)
                 self._synchronize(statement_start)
         self._expect("}")
-        return Repeat(count, body, start.pos)
+        return body
 
 
 def parse(source: str) -> Program:

@@ -1,14 +1,15 @@
 """Semantic validation and compilation of a parsed .aru program into a flat instruction list.
 
 Every semantic error is collected (with line:column) and raised together as MissionError.
-`repeat` blocks are unrolled: the VM then only needs a program counter.
+`repeat` blocks are unrolled: the VM then only needs a program counter. A `loop` block becomes
+its body followed by a JumpInstr back to the body's first instruction.
 """
 
 import math
 from dataclasses import dataclass
 
-from mission.dsl.parser import (Diagnostic, Face, Halt, LandmarkDecl, MissionError, Move, Number,
-                                Parser, Pos, Program, Repeat, Statement, Turn, Wait)
+from mission.dsl.parser import (Diagnostic, Face, Halt, LandmarkDecl, Loop, MissionError, Move,
+                                Number, Parser, Pos, Program, Repeat, Statement, Turn, Wait)
 
 VALID_ROTATIONS = (0, 90, 180, 270)
 
@@ -16,6 +17,9 @@ VALID_ROTATIONS = (0, 90, 180, 270)
 @dataclass(frozen=True)
 class CompileConfig:
     default_tol_deg: float = 30.0
+    # a move has arrived when the camera distance is within stop +- tol (tol given per move
+    # with 'tol', otherwise this)
+    default_stop_tol_m: float = 0.10
     marker_size_m: float = 0.193            # what aruco_processing_node assumes for every marker
     # stop D (camera distance) must leave the ultrasonic reading above the release distance:
     # D > obstacle_release_distance_m + camera_to_ultrasonic_offset_m + stop_safety_margin_m
@@ -68,6 +72,7 @@ class MoveInstr:
     then: TurnSpec | None
     line: int
     text: str
+    stop_tol_m: float = 0.10    # arrived within stop_m +- stop_tol_m
 
 
 @dataclass(frozen=True)
@@ -90,7 +95,15 @@ class HaltInstr:
     text: str
 
 
-Instr = MoveInstr | TurnInstr | WaitInstr | HaltInstr
+@dataclass(frozen=True)
+class JumpInstr:
+    """End of a loop body: continue at `target` (the body's first instruction)."""
+    target: int
+    line: int
+    text: str
+
+
+Instr = MoveInstr | TurnInstr | WaitInstr | HaltInstr | JumpInstr
 
 
 def normalize_deg(degrees: float) -> float:
@@ -201,13 +214,17 @@ class Compiler:
         for s in statements:
             if isinstance(s, Repeat):
                 total += max(int(s.count.value), 0) * self._count(s.body)
+            elif isinstance(s, Loop):
+                total += self._count(s.body) + 1
             else:
                 total += 1
         return total
 
-    def _statements(self, statements: list[Statement]) -> list[Instr]:
+    def _statements(self, statements: list[Statement], base: int = 0,
+                    top_level: bool = True) -> list[Instr]:
+        """`base`: index of the first instruction produced, for loop jump targets."""
         out: list[Instr] = []
-        for s in statements:
+        for index, s in enumerate(statements):
             if isinstance(s, Move):
                 instr = self._move(s)
                 if instr is not None:
@@ -225,12 +242,29 @@ class Compiler:
                     continue
                 if not s.body:
                     self.error(s.pos, "empty repeat block")
-                body = self._statements(s.body)
+                body = self._statements(s.body, base + len(out), top_level=False)
                 for _ in range(int(s.count.value)):
                     out.extend(body)
+            elif isinstance(s, Loop):
+                self._check_loop(s, statements, index, top_level)
+                start = base + len(out)
+                out.extend(self._statements(s.body, start, top_level=False))
+                out.append(JumpInstr(start, s.pos.line, f"loop (back to line {s.pos.line})"))
             elif isinstance(s, Halt):
                 out.append(HaltInstr(s.pos.line, "halt"))
         return out
+
+    def _check_loop(self, s: Loop, siblings: list[Statement], index: int,
+                    top_level: bool) -> None:
+        if not top_level:
+            self.error(s.pos, "'loop' must be at the top level, not inside 'repeat' or 'loop' "
+                              "(it never ends, so what comes after it would never run)")
+        if not s.body:
+            self.error(s.pos, "empty loop block")
+        if index + 1 < len(siblings):
+            self.error(siblings[index + 1].pos,
+                       f"this never runs: the 'loop' at line {s.pos.line} repeats forever "
+                       "('loop' must be the last statement)")
 
     def _move(self, s: Move) -> MoveInstr | None:
         if s.direction != "forward":
@@ -259,12 +293,21 @@ class Compiler:
                        f"{min_visible:.2f} m "
                        f"(fy {self.config.camera_fy_px} px, height {self.config.image_height_px} "
                        f"px, max fill {self.config.max_marker_fill})")
+        if s.tol is not None:
+            stop_tol = s.tol.value
+            if stop_tol >= stop:
+                self.error(s.tol.pos, f"tol {s.tol.text} m must be smaller than stop "
+                                      f"{s.stop.text} m")
+        else:
+            stop_tol = self.config.default_stop_tol_m
         then = None
         text = f"move {s.landmark} {s.direction} stop {s.stop.text}"
+        if s.tol is not None:
+            text += f" tol {s.tol.text}"
         if s.then is not None:
             then, then_text = _turn_spec(s.then)
             text += " then " + then_text
-        return MoveInstr(landmark, stop, then, s.pos.line, text)
+        return MoveInstr(landmark, stop, then, s.pos.line, text, stop_tol)
 
 
 def compile_source(source: str, config: CompileConfig | None = None) -> list[Instr]:

@@ -17,7 +17,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from mission.dsl.compiler import HaltInstr, Instr, MoveInstr, TurnInstr, TurnSpec, WaitInstr
+from mission.dsl.compiler import (HaltInstr, Instr, JumpInstr, MoveInstr, TurnInstr, TurnSpec,
+                                  WaitInstr)
 
 MODE_STOP, MODE_HOLD_HEADING, MODE_TURN_IN_PLACE = 0, 1, 2
 
@@ -54,8 +55,12 @@ class VmParams:
     v_min: float = 0.15                 # normalized forward speed limits while approaching
     v_max: float = 0.5
     approach_gain: float = 1.0          # speed per metre of (distance - stop)
-    stop_tol_m: float = 0.03            # arrived when distance <= stop + stop_tol ...
-    arrived_detections: int = 3         # ... for this many consecutive detections
+    # arrived when the distance is within the move's stop +- tol (the robot never backs up, so
+    # closer than stop - tol counts too) for arrived_detections consecutive detections. Once
+    # one detection is inside, the band edge moves out by stop_hysteresis_m: noise around
+    # stop + tol does not reset the count.
+    stop_hysteresis_m: float = 0.02
+    arrived_detections: int = 3
     arrive_settle_s: float = 0.3        # MODE_STOP after arriving, before the turn
     align_tol_rad: float = math.radians(5.0)
     lost_timeout_s: float = 1.0         # landmark unseen this long during APPROACH -> SEARCH
@@ -182,6 +187,7 @@ class MissionVM:
         # instruction bookkeeping
         self.obs: Observation | None = None
         self.close_count = 0
+        self.loops = 0                      # loop iterations completed since the last start
         self.sub_since = 0.0
         self.search_since = 0.0
         self.search_targets: list[float] = []
@@ -264,6 +270,7 @@ class MissionVM:
                 self.yaw_history.append((fb.stamp, fb.yaw))
                 self.state = State.RUNNING
                 self.pc = 0
+                self.loops = 0
                 self._start_instruction(now)
             else:
                 self._resume(now)
@@ -315,10 +322,16 @@ class MissionVM:
             return
         self.obs = best[1]
         if self.state == State.RUNNING and self.sub == Sub.APPROACH:
-            if self.obs.distance <= instr.stop_m + self.p.stop_tol_m:
+            if self._in_stop_band(instr):
                 self.close_count += 1
             else:
                 self.close_count = 0
+
+    def _in_stop_band(self, instr: MoveInstr) -> bool:
+        limit = instr.stop_m + instr.stop_tol_m
+        if self.close_count > 0:
+            limit += self.p.stop_hysteresis_m
+        return self.obs is not None and self.obs.distance <= limit
 
     # --- execution ---------------------------------------------------------------------------
 
@@ -349,6 +362,15 @@ class MissionVM:
             self._set_sub(Sub.WAIT, now)
         elif isinstance(instr, HaltInstr):
             self._finish(now)
+        elif isinstance(instr, JumpInstr):
+            # end of a loop body: back to its first instruction (never a jump: the compiler
+            # rejects empty and nested loops)
+            if isinstance(self.program[instr.target], JumpInstr):
+                self._fault(f"invalid loop at line {instr.line}")
+                return
+            self.pc = instr.target
+            self.loops += 1
+            self._start_instruction(now)
 
     def _plan(self, spec: TurnSpec, yaw: float, now: float) -> TurnPlan:
         delta = spec.angle_rad if not spec.absolute else wrap(spec.angle_rad - yaw)
@@ -478,7 +500,7 @@ class MissionVM:
             if self.close_count >= p.arrived_detections:
                 self._set_sub(Sub.ARRIVED, now)
                 return self._stop_command()
-            if self.obs.distance <= instr.stop_m + p.stop_tol_m:
+            if self._in_stop_band(instr):
                 speed = 0.0   # inside the stop band: wait for the confirmations
             else:
                 speed = min(p.v_max, max(p.v_min, p.approach_gain

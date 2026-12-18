@@ -1,10 +1,10 @@
 """Pure logic of aru_repl (no ROS): the mission being written, chunk by chunk.
 
-The REPL reads one chunk at a time: a line, or several lines while a `repeat {` block is still
-open. Each chunk is evaluated by compiling the whole mission with it added. A chunk that makes the
-mission invalid is rejected and the mission stays as it was, so the buffer always holds a
-program that compiles. Landmark declarations are kept in front of the statements, whatever the
-order they are typed in.
+The REPL reads one chunk at a time: a line, or several lines while a `repeat {` or `loop {`
+block is still open. Each chunk is evaluated by compiling the whole mission with it added. A
+chunk that makes the mission invalid is rejected and the mission stays as it was, so the buffer
+always holds a program that compiles. Landmark declarations are kept in front of the
+statements, whatever the order they are typed in.
 """
 
 import re
@@ -169,7 +169,8 @@ CONTROL_COMMANDS = ("start", "pause", "resume", "stop", "estop")
 
 HELP = """\
 Type .aru lines (see LANGUAGE.md): each one is checked at once and kept only if the mission
-still compiles. A 'repeat N {' block is read until its closing '}'. Landmarks always go first.
+still compiles. A 'repeat N {' or 'loop {' block is read until its closing '}'. Landmarks
+always go first.
 
   :list              the mission as it will be sent, with line numbers
   :program           the compiled instructions ('repeat' unrolled)

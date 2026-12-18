@@ -140,3 +140,28 @@ def test_blocked_timeout_faults(example_source):
     sim.run(31.0)
     assert sim.vm.state == State.FAULT
     assert "blocked" in sim.vm.errors[0]
+
+
+def test_out_and_back_loops_forever():
+    from sim_world import Marker
+    path = os.path.join(os.path.dirname(__file__), "..", "missions", "out_and_back.aru")
+    with open(path, encoding="utf-8") as handle:
+        source = handle.read()
+    markers = [Marker(0, 3.0, 0.0, math.pi),    # FRONT, east wall
+               Marker(1, -1.2, 0.0, 0.0)]       # BACK, west wall
+    sim = Sim(source, markers=markers)
+    start(sim)
+    arrivals = []
+
+    def track(s):
+        if s.vm.sub == Sub.ARRIVED and (not arrivals or arrivals[-1][0] != s.vm.pc):
+            arrivals.append((s.vm.pc, s.x))
+        return s.vm.loops >= 3 or finished(s)
+
+    assert sim.run(600.0, track), (sim.vm.state, sim.vm.errors)
+    assert sim.vm.state == State.RUNNING           # never ends on its own
+    assert [pc for pc, _ in arrivals[:6]] == [0, 1, 0, 1, 0, 1]
+    for pc, x in arrivals:
+        # arrived within stop 0.60 +- 0.10 of the marker
+        distance = 3.0 - x if pc == 0 else x + 1.2
+        assert 0.50 - 0.03 <= distance <= 0.70 + 0.03, (pc, distance)
