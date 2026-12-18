@@ -354,13 +354,19 @@ def main(argv=None) -> int:
     executor = SingleThreadedExecutor()
     executor.add_node(node)
 
+    # spin_once in a loop, so the thread can be stopped and joined before the node is destroyed:
+    # destroying it while another thread is inside spin() crashes rclpy (SIGSEGV)
+    stop = threading.Event()
+
     def spin():
         try:
-            executor.spin()
+            while not stop.is_set():
+                executor.spin_once(timeout_sec=0.1)
         except (ExternalShutdownException, KeyboardInterrupt):
             pass
 
-    threading.Thread(target=spin, daemon=True).start()
+    spin_thread = threading.Thread(target=spin, daemon=True)
+    spin_thread.start()
     repl = Repl(node, console, MissionBuffer(config), "repl", args.timeout)
     if args.file:
         repl.cmd_open(args.file)
@@ -372,6 +378,8 @@ def main(argv=None) -> int:
                 readline.write_history_file(HISTORY_FILE)
             except OSError:
                 pass
+        stop.set()
+        spin_thread.join(timeout=2.0)
         executor.shutdown()
         node.destroy_node()
         rclpy.try_shutdown()
