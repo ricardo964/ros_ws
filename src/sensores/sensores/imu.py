@@ -9,6 +9,11 @@ Published topics:
   imu/acc          geometry_msgs/Vector3Stamped    m/s^2, linear acceleration of the base_frame
                                                    origin in world_frame, gravity removed
   imu/gyro         geometry_msgs/Vector3Stamped    rad/s, angular velocity in world_frame
+  imu/data_raw     sensor_msgs/Imu                 acc (m/s^2) and gyro (rad/s) rotated to
+                                                   base_frame axes, gyro bias NOT removed, no
+                                                   orientation (orientation_covariance[0] = -1);
+                                                   input of navigation_node, which runs its own
+                                                   bias calibration and Mahony filter
 
 Processing per sample:
   1. gyro bias (averaged at startup with the robot still) is subtracted.
@@ -26,6 +31,7 @@ from geometry_msgs.msg import QuaternionStamped, TransformStamped, Vector3Stampe
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.experimental import EventsExecutor
+from sensor_msgs.msg import Imu as ImuMsg
 from tf2_ros import StaticTransformBroadcaster
 
 from sensores.filters import ExponentialLowPass, MahonyFilter
@@ -71,6 +77,7 @@ class Imu(Node):
             for name in ("raw_acc", "raw_gyro", "acc", "gyro", "orientation_euler")
         }
         self.orientation_publisher = self.create_publisher(QuaternionStamped, "imu/orientation", 10)
+        self.data_raw_publisher = self.create_publisher(ImuMsg, "imu/data_raw", 10)
 
         self._publish_mount_transform(mount_rpy)
         self.gyro_bias = self._calibrate_gyro(calibration_samples, rate_hz)
@@ -122,6 +129,8 @@ class Imu(Node):
 
         self._publish_vector("raw_acc", acc_sensor, self.imu_frame, stamp)
         self._publish_vector("raw_gyro", gyro_sensor, self.imu_frame, stamp)
+        self._publish_data_raw(rotate(self.sensor_to_base, acc_sensor),
+                               rotate(self.sensor_to_base, gyro_sensor), stamp)
         if dt <= 0.0:
             return
 
@@ -152,6 +161,17 @@ class Imu(Node):
         self._publish_vector("orientation_euler", euler_from_quaternion(q), self.world_frame, stamp)
         self._publish_vector("acc", acc_world, self.world_frame, stamp)
         self._publish_vector("gyro", gyro_world, self.world_frame, stamp)
+
+    def _publish_data_raw(self, acc_base, gyro_base, stamp):
+        msg = ImuMsg()
+        msg.header.stamp = stamp
+        msg.header.frame_id = self.base_frame
+        msg.orientation_covariance[0] = -1.0  # no orientation in this message (REP-145)
+        msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z = \
+            (float(v) for v in gyro_base)
+        msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z = \
+            (float(v) for v in acc_base)
+        self.data_raw_publisher.publish(msg)
 
     def _publish_vector(self, name, vector, frame_id, stamp):
         msg = Vector3Stamped()

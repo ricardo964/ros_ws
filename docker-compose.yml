@@ -1,7 +1,7 @@
 # On the Raspberry Pi (the image is prebuilt for arm64 on GitHub's registry, no build needed):
-#   ./docker/detect_devices.sh > .env    # Pi revision
+#   ./docker/detect_devices.sh > .env    # webcam /dev/videoN and Pi revision
 #   docker compose pull
-#   docker compose up -d sensors motor
+#   docker compose up -d camera sensors motor autonomy
 # network_mode/ipc host: topics are visible from the host and between containers.
 x-ros: &ros
   # prebuilt arm64 image (docker compose pull); "docker compose build" rebuilds it locally
@@ -17,6 +17,22 @@ x-ros: &ros
     - RPI_LGPIO_REVISION=${RPI_LGPIO_REVISION:-c03115}
 
 services:
+  camera:
+    <<: *ros
+    # publishes: camera/image_raw, camera/image_raw/compressed and camera/camera_info (usb_cam)
+    devices:
+      - ${VIDEO_DEVICE:-/dev/video0}:/dev/video0
+    group_add:
+      - video
+    # Parameters and calibration from the host: edit them and "docker compose restart camera"
+    volumes:
+      - ./config:/config:ro
+    command: >-
+      ros2 run usb_cam usb_cam_node_exe --ros-args
+      -r __ns:=/camera -r __node:=camera
+      --params-file /config/usb_cam.yaml
+      -p camera_info_url:=file:///config/webcam_calibration.yaml
+
   sensors:
     <<: *ros
     # publishes: IR tachometers and ultrasonic of the MotorShield (lgpio uses the GPIO
@@ -32,3 +48,12 @@ services:
     devices:
       - /dev/gpiochip0:/dev/gpiochip0
     command: ros2 launch motor motor.launch.py
+
+  autonomy:
+    <<: *ros
+    # navigation_node (the only writer to the motors, owner of the ultrasonic safety stop),
+    # aruco_processing_node and mission_node. Pure ROS: no devices; needs camera, sensors and
+    # motor running. The .aru missions are mounted from the host: edit them without rebuilding.
+    volumes:
+      - ./src/mission/missions:/missions:ro
+    command: ros2 launch robotbox_bringup autonomy.launch.py

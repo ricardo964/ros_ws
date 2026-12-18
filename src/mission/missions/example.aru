@@ -1,0 +1,28 @@
+# Example mission (see LANGUAGE.md). Yaw 0 = the robot's heading when the mission starts.
+#
+# Layout it was written for (also the integration test's simulated room), top view:
+#
+#        y
+#        ^         ESQ_A (id 7, mounted upside down) on the north wall
+#        |              |
+#  RETORNO (id 0)       v
+#  west wall  <---  robot path  --->  INICIO (id 0) east wall
+#        +------------------------------> x
+#      start: robot at the origin facing INICIO
+#
+# The stop distances are camera distances. They are >= 0.49 m because a 19.3 cm marker no
+# longer fits in the 640x360 image of the C270 closer than that (aru_check reports it).
+
+landmark INICIO  = aruco(id=0, heading=0,   tol=30)
+landmark RETORNO = aruco(id=0, heading=180, tol=30)        # same id, different landmark
+landmark ESQ_A   = aruco(id=7, heading=90,  tol=25, rot=180)
+
+move INICIO  forward stop 0.60 then turn +90    # to the east wall, then face north
+move ESQ_A   forward stop 0.60 then face 180    # to the north wall, then face west
+wait 2.0
+move RETORNO forward stop 0.60 then turn 180    # to the west wall, then about-turn (left)
+repeat 2 {
+    move INICIO  forward stop 0.60 then turn 180
+    move RETORNO forward stop 0.60 then turn -180
+}
+halt

@@ -1,0 +1,55 @@
+# navigation_node parameters. Shared safety distances (obstacle_stop_distance_m,
+# obstacle_release_distance_m) live in robotbox_bringup/config/safety.yaml, which the bringup
+# launch loads after this file; the values here are the defaults used without it.
+navigation_node:
+  ros__parameters:
+    control_rate_hz: 100.0      # fixed-rate control loop, decoupled from message arrival
+    state_rate_hz: 50.0         # nav/state publishing rate (plus every transition)
+
+    # --- attitude -------------------------------------------------------------------------
+    mahony:
+      kp: 2.0                   # accelerometer correction gain
+      ki: 0.005                 # integral gain (residual gyro bias)
+    gyro_calib_s: 2.0           # gyro bias = mean over this time in WAIT, robot still
+
+    # --- heading PID (u > 0 turns left). Tuning: docs/navigation.md -------------------------
+    pid_heading:                # MODE_HOLD_HEADING
+      kp: 1.5
+      ki: 0.1
+      kd: 0.05                  # on the measured yaw rate (no derivative kick)
+      i_max: 0.2
+      out_max: 0.4
+    pid_turn:                   # MODE_TURN_IN_PLACE
+      kp: 1.0
+      ki: 0.2
+      kd: 0.05
+      i_max: 0.3
+      out_max: 0.6
+    turn_tolerance_deg: 2.0     # turn_done: |error| < this ...
+    rate_tolerance: 0.05        # ... and |yaw rate| < this (rad/s) ...
+    settle_time_s: 0.2          # ... for this long
+
+    # --- motor output ----------------------------------------------------------------------
+    min_duty: 0.25              # dead-zone compensation: smallest duty that moves a wheel
+    max_accel: 2.0              # ramp, normalized command per second (safety stops skip it)
+
+    # --- watchdogs -------------------------------------------------------------------------
+    imu_timeout_ms: 100
+    cmd_timeout_ms: 500
+
+    # --- ultrasonic safety stop (docs/SAFETY.md) -------------------------------------------
+    obstacle_stop_distance_m: 0.15
+    obstacle_release_distance_m: 0.20
+    obstacle_release_time_s: 0.5
+    obstacle_resume_mode: manual   # manual: new start needed | auto: resume when released
+    us_timeout_ms: 200
+    us_max_invalid: 5           # consecutive invalid readings (no echo, NaN, inf) -> US_TIMEOUT
+    slowdown_enabled: true
+    slowdown_distance_m: 0.40   # forward speed limited linearly from here ...
+    v_min_safe: 0.15            # ... down to this at the stop distance
+    # stopping budget, checked at startup (the node refuses to start if it does not hold):
+    #   v_max_real * (2 / us_rate + 1 / control_rate) + braking < stop_distance - us_min_range
+    v_max_real_mps: 0.35        # ASSUMPTION: measure the real top speed (forward_speed = 1)
+    braking_distance_m: 0.03    # ASSUMPTION: measure the coasting distance from top speed
+    us_rate_hz: 30.0            # sensores ultrasonic rate_hz
+    us_min_range_m: 0.02        # sensores ultrasonic min_range

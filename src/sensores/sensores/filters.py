@@ -47,13 +47,18 @@ class MahonyFilter:
     The quaternion q = (w, x, y, z) rotates vectors from the body frame to the world frame
     (z up). The accelerometer corrects roll and pitch; yaw is the integrated gyro (it drifts).
     kp: proportional gain of the accelerometer correction. ki: integral gain (gyro bias).
+    acc_norm_range: optional (low, high) accelerometer norm, in the units of `acc`. Outside it
+    the robot is accelerating (or bumping) and the accelerometer no longer points along gravity,
+    so that step skips the correction and only integrates the gyro.
     """
 
-    def __init__(self, kp: float = 1.0, ki: float = 0.0):
+    def __init__(self, kp: float = 1.0, ki: float = 0.0, acc_norm_range=None):
         self.kp = kp
         self.ki = ki
+        self.acc_norm_range = acc_norm_range
         self.q = None
         self.integral_error = [0.0, 0.0, 0.0]
+        self.last_correction_applied = False
 
     def initialize(self, acc):
         """Start with roll and pitch from the gravity direction (yaw = 0)."""
@@ -71,7 +76,10 @@ class MahonyFilter:
         gx, gy, gz = gyro
 
         norm = math.sqrt(acc[0] ** 2 + acc[1] ** 2 + acc[2] ** 2)
-        if norm > 0.0:
+        in_range = (self.acc_norm_range is None
+                    or self.acc_norm_range[0] <= norm <= self.acc_norm_range[1])
+        self.last_correction_applied = norm > 0.0 and in_range
+        if self.last_correction_applied:
             ax, ay, az = acc[0] / norm, acc[1] / norm, acc[2] / norm
             # world z axis (gravity reaction, what the accelerometer reads at rest) in the body frame
             vx = 2.0 * (x * z - w * y)

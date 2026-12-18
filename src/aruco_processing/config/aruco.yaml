@@ -1,0 +1,15 @@
+aruco_processing_node:
+  ros__parameters:
+    # Side of the BLACK square of the printed marker, without the white margin (19.30 cm).
+    # Measured with the margin, every distance comes out too large (see docs/aruco.md).
+    marker_size_m: 0.193
+    aruco_dictionary: DICT_4X4_50
+    # Used only until camera/camera_info arrives (with a warning): C270 at 640x360
+    default_camera_matrix: [722.95, 0.0, 321.85, 0.0, 724.15, 188.45, 0.0, 0.0, 1.0]
+    default_dist_coeffs: [0.092, 0.174, 0.0025, 0.0026, -1.43]
+    camera_info_timeout_s: 2.0
+    min_area_px: 400.0          # smaller detections are discarded (too far / unreliable)
+    distance_ema_alpha: 0.5     # EMA of the distance per marker track (1 = no filtering)
+    track_gate_rad: 0.2         # same-id detections within this bearing are the same marker
+    track_max_age_s: 0.5        # a track not seen for this long starts over
+    debug_image: false          # publish aruco/debug_image with axes and distances

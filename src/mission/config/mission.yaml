@@ -1,0 +1,31 @@
+# mission_node parameters. obstacle_release_distance_m comes from
+# robotbox_bringup/config/safety.yaml (shared with navigation_node, loaded after this file).
+mission_node:
+  ros__parameters:
+    rate_hz: 30.0                 # tick rate (also ticks on every ArUco frame)
+    mission_file: ""              # optional .aru loaded at startup (still needs 'start')
+
+    # --- approach ---------------------------------------------------------------------------
+    v_min: 0.15                   # normalized forward speed while approaching ...
+    v_max: 0.5                    # ... saturated to [v_min, v_max]
+    approach_gain: 1.0            # speed per metre of (distance - stop)
+    stop_tol_m: 0.03              # arrived: distance <= stop + stop_tol ...
+    arrived_detections: 3         # ... for this many consecutive detections
+    align_tol_deg: 5.0            # ALIGN -> APPROACH when |bearing| < this
+    lost_timeout_s: 1.0           # landmark unseen this long -> SEARCH
+    search_timeout_s: 30.0        # SEARCH this long -> FAULT
+    search_sweep_deg: 45.0        # SEARCH sweeps heading +- this
+    blocked_timeout_s: 30.0       # BLOCKED this long -> FAULT
+    start_timeout_s: 3.0          # navigation must reach RUNNING within this after a start
+
+    # --- compile-time checks ----------------------------------------------------------------
+    default_landmark_tol_deg: 30.0
+    marker_size_m: 0.193          # must match aruco_processing_node (landmark size= rescales)
+    # stop D must be > obstacle_release_distance_m + camera_to_ultrasonic_offset_m + margin
+    camera_to_ultrasonic_offset_m: 0.0   # ASSUMPTION: + = camera behind the ultrasonic sensor; measure it
+    stop_safety_margin_m: 0.05
+    # stop D must be >= marker_size * camera_fy_px / (max_marker_fill * image_height_px)
+    camera_fy_px: 724.15          # config/webcam_calibration.yaml
+    image_height_px: 360
+    max_marker_fill: 0.8          # 0 disables the check
+    max_instructions: 10000       # limit after unrolling repeat blocks
