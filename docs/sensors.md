@@ -43,6 +43,7 @@ Equivalent to `ros2 launch sensores sensors.launch.py`. Launch arguments:
 | `imu/orientation_euler` | `geometry_msgs/Vector3Stamped` | rad (x = roll, y = pitch, z = yaw) | 150 Hz |
 | `imu/acc` | `geometry_msgs/Vector3Stamped` | m/s² | 150 Hz |
 | `imu/gyro` | `geometry_msgs/Vector3Stamped` | rad/s | 150 Hz |
+| `imu/data_raw` | `sensor_msgs/Imu` | m/s², rad/s | 150 Hz |
 
 - The tachometers are optical slot sensors: **they cannot tell the direction of rotation**, the
   velocity is always ≥ 0.
@@ -81,13 +82,15 @@ reading after startup is discarded.
 |---|---|---|
 | `pin_trigger` / `pin_echo` | 29 / 31 | |
 | `rate_hz` | 30.0 | Sampling and publishing rate |
-| `window` | 5 | Median samples (odd) |
+| `window` | 1 | Median samples (odd). 1 = raw readings: `navigation_node`'s SafetyGate already takes the median of 3, and a second median would add ~66 ms to the obstacle stop |
 | `min_range` / `max_range` | 0.02 / 4.0 m | |
 | `field_of_view` | 0.26 rad | ~15° |
 | `frame_id` | `ultrasonic_link` | |
 
 > At 30 Hz (33 ms between pulses) a distant echo of the previous pulse can arrive late and give a
 > false reading; the median filters it out. The HC-SR04 maker recommends ≥ 60 ms between pulses.
+> With `window: 1` that median is the one in `navigation_node` (3 readings): see
+> [SAFETY.md](SAFETY.md).
 
 ## IMU — node `imu`
 
@@ -135,6 +138,7 @@ which is the robot's z), with x = 0 and y = 0. The node publishes that transform
 | `imu/orientation_euler` | `odom` | The same orientation as angles: `x` = roll, `y` = pitch, `z` = yaw, in rad (ZYX convention; pitch within ±π/2) |
 | `imu/acc` | `odom` | Linear acceleration of the robot origin, gravity removed |
 | `imu/gyro` | `odom` | Angular velocity of the robot in the world |
+| `imu/data_raw` | `base_link` | Acceleration and angular velocity rotated to robot axes (mounting only): gyro bias **not** removed, no lever-arm compensation, no orientation (`orientation_covariance[0] = -1`). Input of `navigation_node`, which calibrates the bias in WAIT and runs its own Mahony filter ([navigation.md](navigation.md)) |
 
 | Parameter | Value | Note |
 |---|---|---|

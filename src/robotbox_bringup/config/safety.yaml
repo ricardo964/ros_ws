@@ -1,0 +1,7 @@
+# Safety distances shared by navigation_node (which enforces them) and mission_node (which
+# rejects .aru missions whose stop distances would collide with them). One source of truth:
+# the launch files load this file AFTER each node's own YAML, so these values win.
+/**:
+  ros__parameters:
+    obstacle_stop_distance_m: 0.15      # stop when the front distance is <= this
+    obstacle_release_distance_m: 0.20   # release only when >= this for obstacle_release_time_s

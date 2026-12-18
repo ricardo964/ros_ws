@@ -14,7 +14,9 @@ ultrasonic:
     pin_trigger: 29
     pin_echo: 31
     rate_hz: 30.0         # sampling / publishing rate
-    window: 5             # median filter samples (odd)
+    # median filter samples (odd). 1 = raw readings: navigation_node's SafetyGate already takes
+    # the median of 3, and a second median here would add ~2 samples (66 ms) of stop latency
+    window: 1
     frame_id: ultrasonic_link
     min_range: 0.02       # m
     max_range: 4.0        # m

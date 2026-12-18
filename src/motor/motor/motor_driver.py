@@ -7,7 +7,9 @@ Subscribed topics:
 
 Each wheel has an enable pin (PWM = speed) and two direction pins (forward / reverse).
 A control loop at rate_hz applies the last commands to the pins and stops the motors if no
-pwm command arrives within command_timeout (watchdog).
+pwm command arrives within command_timeout (watchdog). A 0 command (or a disable) is applied at
+once in the callback, without waiting for the loop: that is how navigation_node's safety stops
+reach the pins with the least latency.
 """
 
 import time
@@ -79,13 +81,19 @@ class MotorDriver(Node):
 
     def _make_pwm_callback(self, side):
         def on_pwm(msg):
-            self.wheels[side]["command"] = msg.data
-            self.wheels[side]["last_command_time"] = time.monotonic()
+            wheel = self.wheels[side]
+            wheel["command"] = msg.data
+            wheel["last_command_time"] = time.monotonic()
+            if msg.data == 0.0:
+                self._apply_command(wheel)  # stops are not delayed until the next loop cycle
         return on_pwm
 
     def _make_enable_callback(self, side):
         def on_enable(msg):
-            self.wheels[side]["enabled"] = msg.data
+            wheel = self.wheels[side]
+            wheel["enabled"] = msg.data
+            if not msg.data:
+                self._apply_command(wheel)
         return on_enable
 
     def _update(self):
@@ -96,9 +104,12 @@ class MotorDriver(Node):
                     and (last is None or now - last > self.command_timeout)):
                 self.get_logger().warning(f"no motor/pwm_{side} for {self.command_timeout} s: stop")
                 wheel["command"] = 0.0
-            output = wheel_output(wheel["command"], wheel["enabled"], self.max_pwm, wheel["invert"])
-            if output != wheel["applied"]:
-                self._apply(wheel, output)
+            self._apply_command(wheel)
+
+    def _apply_command(self, wheel):
+        output = wheel_output(wheel["command"], wheel["enabled"], self.max_pwm, wheel["invert"])
+        if output != wheel["applied"]:
+            self._apply(wheel, output)
 
     @staticmethod
     def _apply(wheel, output):

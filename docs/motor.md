@@ -46,6 +46,10 @@ when the value changes. If a wheel with a non-zero PWM receives no `motor/pwm_*`
 `command_timeout` seconds, it stops (watchdog): **whoever drives the motors has to publish the PWM
 continuously**, not just once.
 
+A 0 command or a disable is applied at once, in the subscription callback, without waiting
+for the loop. `navigation_node` relies on this for its safety stops ([SAFETY.md](SAFETY.md)), and
+the watchdog stops the wheels within 0.5 s if `navigation_node` dies.
+
 ## Parameters — `config/motor.yaml`
 
 | Parameter | Value | Note |

@@ -141,3 +141,19 @@ def test_watchdog_stops_without_commands(driver):
     driver._update()
     assert driver.gpio.pwms[11] == 0.0
     assert not driver.gpio.levels[15]
+
+
+def test_zero_command_applies_immediately(driver):
+    command(driver, "left", enable=True, pwm=70.0)
+    assert driver.gpio.pwms[11] == 70.0
+    callbacks = {s.topic_name: s.callback for s in driver.subscriptions}
+    callbacks["/motor/pwm_left"](Float64(data=0.0))  # no _update() in between
+    assert driver.gpio.pwms[11] == 0.0
+    assert not driver.gpio.levels[15] and not driver.gpio.levels[13]
+
+
+def test_disable_applies_immediately(driver):
+    command(driver, "right", enable=True, pwm=50.0)
+    callbacks = {s.topic_name: s.callback for s in driver.subscriptions}
+    callbacks["/motor/en_right"](Bool(data=False))
+    assert driver.gpio.pwms[22] == 0.0

@@ -27,8 +27,8 @@ def generate_launch_description():
         Node(package="sensores", executable="ultrasonic", name="ultrasonic",
              output="screen", parameters=[config]),
         # imu/raw_acc, imu/raw_gyro, imu/acc, imu/gyro, imu/orientation_euler (Vector3Stamped),
-        # imu/orientation
-        # (QuaternionStamped) and the static TF base_link -> imu_link
+        # imu/orientation (QuaternionStamped), imu/data_raw (sensor_msgs/Imu)
+        # and the static TF base_link -> imu_link
         Node(package="sensores", executable="imu", name="imu",
              output="screen", parameters=[config]),
     ])

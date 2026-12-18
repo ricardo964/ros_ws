@@ -1,0 +1,7 @@
+# ruff check src/navigation src/aruco_processing src/mission src/robotbox_bringup
+# (import sorting "I" is left out: the repo wraps long imports with aligned continuation lines)
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "B", "UP", "BLE"]
