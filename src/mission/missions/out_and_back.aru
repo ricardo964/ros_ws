@@ -1,12 +1,21 @@
-# Out and back: drive to a marker in front, turn around, drive back to one behind the start.
+# Out and back, forever: read FRONT, turn around, read BACK, turn around, and again.
 #
 #   BACK (id 1)  <------  start, facing FRONT  ------>  FRONT (id 0)
 #
 # Start the mission with the robot facing FRONT: that direction is heading 0.
+#
+# tol=60 (degrees) on the landmarks: the gyro yaw drifts a few degrees per minute and this
+# mission never ends, so the landmarks accept a wide heading window. FRONT and BACK are 180
+# degrees apart, so 60 + 60 < 180 keeps them unambiguous.
+#
+# 'stop 0.60 tol 0.10': the move has arrived anywhere between 0.50 and 0.70 m from the
+# marker. Approaching, the robot stops as soon as it is within 0.70 m; the marker is
+# still well inside the image there (it leaves the frame around 0.5 m).
 
-landmark FRONT = aruco(id=0, heading=0)
-landmark BACK  = aruco(id=1, heading=180)
+landmark FRONT = aruco(id=0, heading=0,   tol=60)
+landmark BACK  = aruco(id=1, heading=180, tol=60)
 
-move FRONT forward stop 0.50 then turn 0
-# move BACK  forward stop 0.40 then face 0
-halt
+loop {
+    move FRONT forward stop 0.60 tol 0.10 then turn 180    # about-turn (turn 180 turns left)
+    move BACK  forward stop 0.60 tol 0.10 then turn 180
+}

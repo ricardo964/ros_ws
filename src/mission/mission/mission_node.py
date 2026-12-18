@@ -58,7 +58,7 @@ class MissionNode(Node):
         self.vm_params = VmParams(
             v_min=float(p("v_min", 0.15)), v_max=float(p("v_max", 0.5)),
             approach_gain=float(p("approach_gain", 1.0)),
-            stop_tol_m=float(p("stop_tol_m", 0.03)),
+            stop_hysteresis_m=float(p("stop_hysteresis_m", 0.02)),
             arrived_detections=int(p("arrived_detections", 3)),
             align_tol_rad=math.radians(float(p("align_tol_deg", 5.0))),
             lost_timeout_s=float(p("lost_timeout_s", 1.0)),
@@ -69,6 +69,7 @@ class MissionNode(Node):
             marker_size_m=marker_size)
         self.compile_config = CompileConfig(
             default_tol_deg=float(p("default_landmark_tol_deg", 30.0)),
+            default_stop_tol_m=float(p("stop_tol_m", 0.10)),
             marker_size_m=marker_size,
             obstacle_release_distance_m=float(p("obstacle_release_distance_m", 0.20)),
             camera_to_ultrasonic_offset_m=float(p("camera_to_ultrasonic_offset_m", 0.0)),

@@ -8,7 +8,7 @@ its checks and how each instruction runs are described in
 | Module | Content |
 |---|---|
 | `dsl/parser.py` | Lexer and recursive-descent parser. Collects every syntax error, with line:column. |
-| `dsl/compiler.py` | Semantic checks (landmarks, ambiguity, stop distance vs. ultrasonic and camera); unrolls `repeat` into a flat instruction list |
+| `dsl/compiler.py` | Semantic checks (landmarks, ambiguity, stop distance vs. ultrasonic and camera); unrolls `repeat` into a flat instruction list; a `loop` becomes its body plus a jump back |
 | `dsl/check.py` | `aru_check` command-line validator |
 | `repl.py` | `aru_repl`'s pure logic: the mission being typed, checked chunk by chunk |
 | `aru_repl.py` | `aru_repl`: interactive client that sends missions from the PC |
@@ -138,19 +138,25 @@ the mission calls heading 0.
 
 ## Example missions
 
+The language itself, with a step-by-step guide, command-line examples and a quiz, is in
+[src/mission/LANGUAGE.md](../src/mission/LANGUAGE.md).
+
 They are in [`src/mission/missions/`](../src/mission/missions/), and every one compiles (a test
 checks it). Open them in the REPL with `:open`, or start it with the file as its argument.
 Measure where your markers are and change `id`, `heading` and `stop` to match the room.
 
-**`out_and_back.aru`.** Drive to a marker in front, turn around, drive back:
+**`out_and_back.aru`.** Drive to a marker in front, turn around, drive to one behind, turn
+around, **forever** (`loop`). Each `move` arrives within 0.60 ± 0.10 m (`tol`), and the
+landmarks' `tol=60` absorbs the gyro drift of a long run:
 
 ```
-landmark FRONT = aruco(id=0, heading=0)
-landmark BACK  = aruco(id=1, heading=180)
+landmark FRONT = aruco(id=0, heading=0,   tol=60)
+landmark BACK  = aruco(id=1, heading=180, tol=60)
 
-move FRONT forward stop 0.60 then turn 180    # about-turn (turn 180 always turns left)
-move BACK  forward stop 0.60 then face 0      # back near the start, facing FRONT again
-halt
+loop {
+    move FRONT forward stop 0.60 tol 0.10 then turn 180    # about-turn (turn 180 turns left)
+    move BACK  forward stop 0.60 tol 0.10 then turn 180
+}
 ```
 
 **`square_patrol.aru`.** One marker per wall, three laps counter-clockwise:
@@ -239,6 +245,10 @@ ros2 topic echo /mission/status
 `camera_to_ultrasonic_offset_m` (default 0.0) is an **assumption**. Measure how far the
 camera's lens sits behind the ultrasonic sensor's front face, along the robot's x axis. The
 stop-distance check uses it.
+
+`stop_tol_m` (0.10 m) is the default arrival band of a `move` (`stop D ± tol`), and
+`stop_hysteresis_m` (0.02 m) how far its edge moves out once a detection is inside. A `move` can
+set its own band with `tol`.
 
 ## Tests
 

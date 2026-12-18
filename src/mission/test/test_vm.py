@@ -97,7 +97,7 @@ def test_search_align_approach_arrive_turn():
     assert cmd.forward_speed == pytest.approx(0.5)  # min(v_max, 1.0 * (2.0 - 0.6))
     vm.on_detections(t, [Detection(0, 0.8, 0.0, 0.0)], t)
     assert vm.tick(t).command.forward_speed == pytest.approx(0.2)
-    vm.on_detections(t, [Detection(0, 0.7, 0.0, 0.0)], t)
+    vm.on_detections(t, [Detection(0, 0.75, 0.0, 0.0)], t)
     assert vm.tick(t).command.forward_speed == pytest.approx(0.15)   # saturated at v_min
     for _ in range(3):
         t += 0.03
@@ -269,3 +269,66 @@ def test_load_refused_while_running():
     vm = running_vm("wait 5")
     assert not vm.load(compile_source("halt"))
     assert "stop" in vm.errors[0]
+
+
+# --- stop band and loop ----------------------------------------------------------------------
+
+def approach(vm, t, distance=2.0):
+    """Drive a fresh move to APPROACH with the landmark straight ahead."""
+    t += 0.5
+    vm.on_nav_state(fb(t), t)
+    vm.on_detections(t, [Detection(0, distance, 0.0, 0.0)], t)
+    vm.tick(t)
+    t += 0.03
+    vm.on_nav_state(fb(t), t)
+    vm.on_detections(t, [Detection(0, distance, 0.0, 0.0)], t)
+    vm.tick(t)
+    assert vm.sub == Sub.APPROACH
+    return t
+
+
+def test_stop_band_arrives_at_stop_plus_tol():
+    vm = running_vm("move INICIO forward stop 0.5 tol 0.1")
+    t = approach(vm, 0.02)
+    for _ in range(3):
+        t += 0.03
+        vm.on_detections(t, [Detection(0, 0.59, 0.0, 0.0)], t)   # inside 0.5 +- 0.1
+    vm.tick(t)
+    assert vm.sub == Sub.ARRIVED
+
+
+def test_stop_band_hysteresis_ignores_noise_at_the_edge():
+    vm = running_vm("move INICIO forward stop 0.5 tol 0.1")
+    t = approach(vm, 0.02)
+    # noise around the band edge (0.60): 0.605 would reset a plain threshold
+    for distance in (0.595, 0.605, 0.598):
+        t += 0.03
+        vm.on_detections(t, [Detection(0, distance, 0.0, 0.0)], t)
+        assert vm.tick(t).command.forward_speed == 0.0
+    assert vm.sub == Sub.ARRIVED
+
+
+def test_stop_band_resets_beyond_the_hysteresis():
+    vm = running_vm("move INICIO forward stop 0.5 tol 0.1")
+    t = approach(vm, 0.02)
+    for distance in (0.59, 0.65, 0.59, 0.59):     # 0.65 > 0.60 + 0.02: count starts again
+        t += 0.03
+        vm.on_detections(t, [Detection(0, distance, 0.0, 0.0)], t)
+    vm.tick(t)
+    assert vm.sub == Sub.APPROACH and vm.close_count == 2
+
+
+def test_loop_jumps_back_forever():
+    vm = running_vm("loop {\n  wait 0.5\n  turn 90\n}")
+    t = 0.02
+    starts = []
+    for _ in range(2000):
+        t += 0.01
+        yaw = vm.plan.current(0.0, t) if vm.plan is not None else 0.0
+        vm.on_nav_state(fb(t, yaw=yaw, turn_done=vm.sub == Sub.TURN), t)
+        vm.tick(t)
+        if not starts or starts[-1] != vm.pc:
+            starts.append(vm.pc)
+    assert vm.state == State.RUNNING
+    assert starts[:5] == [0, 1, 0, 1, 0]          # never reaches the jump's index (2)
+    assert vm.loops >= 2

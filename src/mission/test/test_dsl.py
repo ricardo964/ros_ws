@@ -63,8 +63,9 @@ def test_example_file_compiles():
     ("wait -2", "1:6: a time in seconds cannot be negative"),
     ("repeat 1.5 { halt }", "1:8: a repeat count must be an integer"),
     ("repeat 2 { halt", "1:16: 'repeat' at 1:1 is missing its '}', found end of file"),
-    ("halt }", "1:6: '}' without a matching 'repeat {', found '}'"),
-    ("jump 3", "1:1: expected a statement (move, turn, face, wait, repeat, halt), found 'jump'"),
+    ("halt }", "1:6: '}' without a matching 'repeat {' or 'loop {', found '}'"),
+    ("jump 3", "1:1: expected a statement (move, turn, face, wait, repeat, loop, halt), "
+               "found 'jump'"),
     ("landmark X = aruco(id=1, colour=3)", "1:26: expected one of id, heading, tol, rot, size"),
     ("move A forward stop 0.6 then wait 1", "1:30: expected 'turn' or 'face' after 'then'"),
     ("turn 9 $", "1:8: unexpected character '$'"),
@@ -198,3 +199,47 @@ def test_every_shipped_mission_compiles():
     for path in paths:
         with open(path, encoding="utf-8") as handle:
             assert compile_mission(handle.read()), path
+
+
+# --- loop and stop tolerance -----------------------------------------------------------------
+
+def test_loop_compiles_to_body_and_jump_back():
+    from mission.dsl.compiler import JumpInstr
+    program = compile_source(HEADER + "wait 1\nloop {\n  move A forward stop 0.6 then turn 180\n"
+                                      "  repeat 2 { turn 10 }\n}")
+    assert [type(i).__name__ for i in program] == ["WaitInstr", "MoveInstr", "TurnInstr",
+                                                   "TurnInstr", "JumpInstr"]
+    jump = program[-1]
+    assert isinstance(jump, JumpInstr) and jump.target == 1 and jump.line == 6
+
+
+def test_loop_must_be_last_and_top_level():
+    errors = errors_of("loop { turn 90 }\nhalt")
+    assert any(e.startswith("2:1: this never runs") for e in errors)
+    errors = errors_of("repeat 2 { loop { turn 90 } }")
+    assert any("'loop' must be at the top level" in e for e in errors)
+    errors = errors_of("loop { loop { turn 90 } }")
+    assert any("'loop' must be at the top level" in e for e in errors)
+    assert any("empty loop block" in e for e in errors_of("loop { }"))
+
+
+def test_loop_syntax_errors():
+    assert any("'loop' at 1:1 is missing its '}'" in e for e in errors_of("loop { turn 90"))
+    assert any("expected '{'" in e for e in errors_of("loop turn 90"))
+
+
+def test_stop_tolerance_default_and_per_move():
+    default, explicit = compile_source(HEADER + "move A forward stop 0.6\n"
+                                                "move B forward stop 0.6 tol 0.05 then turn 180")
+    assert default.stop_tol_m == pytest.approx(0.10)
+    assert explicit.stop_tol_m == pytest.approx(0.05)
+    assert explicit.text == "move B forward stop 0.6 tol 0.05 then turn +180"
+    config = CompileConfig(default_stop_tol_m=0.03)
+    assert compile_source(HEADER + "move A forward stop 0.6", config)[0].stop_tol_m == 0.03
+
+
+def test_stop_tolerance_errors():
+    assert any("tol 0.7 m must be smaller than stop 0.6 m" in e
+               for e in errors_of(HEADER + "move A forward stop 0.6 tol 0.7"))
+    assert any("cannot be negative" in e
+               for e in errors_of(HEADER + "move A forward stop 0.6 tol -0.1"))

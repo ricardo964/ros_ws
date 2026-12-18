@@ -9,7 +9,8 @@ mission_node:
     v_min: 0.15                   # normalized forward speed while approaching ...
     v_max: 0.5                    # ... saturated to [v_min, v_max]
     approach_gain: 1.0            # speed per metre of (distance - stop)
-    stop_tol_m: 0.03              # arrived: distance <= stop + stop_tol ...
+    stop_tol_m: 0.10              # arrived: distance within stop +- tol (a move's 'tol' overrides it)
+    stop_hysteresis_m: 0.02       # once inside, the band edge moves out by this (noise immunity)
     arrived_detections: 3         # ... for this many consecutive detections
     align_tol_deg: 5.0            # ALIGN -> APPROACH when |bearing| < this
     lost_timeout_s: 1.0           # landmark unseen this long -> SEARCH
