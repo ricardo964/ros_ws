@@ -112,6 +112,9 @@ The IMU is at `mount_xyz = [0, 0, 0.07]` m from `base_link`: 7 cm up (along the 
 which is the robot's z), with x = 0 and y = 0. The node publishes that transform as the static TF
 `base_link → imu_link`.
 
+It also publishes the TF `odom → base_link` with the Mahony orientation at `tf_rate_hz` (30 Hz).
+The translation is always 0: there is no odometry, so this TF only shows the attitude (RViz).
+
 ### Processing (each sample, at `rate_hz`)
 
 1. **Raw**: acceleration and angular velocity as read, in m/s² and rad/s, in the sensor axes
@@ -153,6 +156,7 @@ which is the robot's z), with x = 0 and y = 0. The node publishes that transform
 | `mount_rpy` | [π/2, 0, 0] | Sensor → robot rotation |
 | `mount_xyz` | [0, 0, 0.07] m | IMU position in `base_link` (7 cm up) |
 | `base_frame` / `imu_frame` / `world_frame` | `base_link` / `imu_link` / `odom` | |
+| `tf_rate_hz` | 30.0 | TF `odom → base_link` (rotation only); 0 = off |
 
 ## Tests
 

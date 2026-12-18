@@ -1,0 +1,12 @@
+# Out and back: drive to a marker in front, turn around, drive back to one behind the start.
+#
+#   BACK (id 1)  <------  start, facing FRONT  ------>  FRONT (id 0)
+#
+# Start the mission with the robot facing FRONT: that direction is heading 0.
+
+landmark FRONT = aruco(id=0, heading=0)
+landmark BACK  = aruco(id=1, heading=180)
+
+move FRONT forward stop 0.50 then turn 0
+# move BACK  forward stop 0.40 then face 0
+halt

@@ -154,6 +154,22 @@ def test_node_turning_in_place(imu_node, monkeypatch):
                       (0, 0, omega * 149 / 150), 1e-2)
 
 
+def test_node_orientation_tf_rotation_only_and_rate_limited(imu_node, monkeypatch):
+    sent = []
+    imu_node.orientation_tf_broadcaster = type("B", (), {"sendTransform": lambda _, tf:
+                                                         sent.append(tf)})()
+    FakeMPU.sample = ((0.0, G, 0.0), (0.0, 2.0, 0.0), 25.0)
+    _run(imu_node, 150, monkeypatch=monkeypatch)    # 1 s at 150 Hz -> 30 transforms at 30 Hz
+    assert 28 <= len(sent) <= 31
+    tf = sent[-1]
+    assert (tf.header.frame_id, tf.child_frame_id) == ("odom", "base_link")
+    t = tf.transform.translation
+    assert (t.x, t.y, t.z) == (0.0, 0.0, 0.0)
+    q = imu_node.outputs["orientation"].quaternion
+    r = tf.transform.rotation
+    assert approx_vec((r.w, r.x, r.y, r.z), (q.w, q.x, q.y, q.z), 0.05)
+
+
 # --- Euler angles and lever arm ----------------------------------------------------------
 
 @pytest.mark.parametrize("rpy", [(0.1, -0.2, 0.3), (-1.0, 0.5, 3.0), (0.0, 0.0, -2.5)])

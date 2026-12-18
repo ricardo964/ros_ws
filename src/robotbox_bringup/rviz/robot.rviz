@@ -1,0 +1,106 @@
+# RViz on the PC: ros2 launch robotbox_bringup rviz.launch.py
+# Fixed frame odom: base_link turns with the IMU's Mahony orientation (rotation only, there is
+# no odometry, so the robot never moves away from the origin). Images use the compressed
+# transport: raw 640x360 at 30 fps is ~20 MB/s, too much for Wi-Fi.
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Help Height: 0
+    Property Tree Widget:
+      Expanded: ~
+      Splitter Ratio: 0.5
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Reference Frame: odom
+      Cell Size: 0.25
+      Plane Cell Count: 16
+      Color: 160; 160; 164
+      Alpha: 0.5
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Show Arrows: false
+      Show Axes: true
+      Show Names: true
+      Marker Scale: 0.3
+      Update Interval: 0
+      Frame Timeout: 15
+    - Class: rviz_default_plugins/Range
+      Name: Ultrasonic
+      Enabled: true
+      Color: 255; 170; 0
+      Alpha: 0.5
+      Buffer Length: 1
+      Topic:
+        Value: /ultrasonic/range
+        Depth: 5
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/Image
+      Name: Camera
+      Enabled: true
+      Normalize Range: true
+      Median window: 5
+      Min Value: 0
+      Max Value: 1
+      Topic:
+        Value: /camera/image_raw/compressed
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/Image
+      Name: ArUco debug (debug_image:=true)
+      Enabled: false
+      Normalize Range: true
+      Median window: 5
+      Min Value: 0
+      Max Value: 1
+      Topic:
+        Value: /aruco/debug_image
+        Depth: 1
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+  Enabled: true
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: odom
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+      Hide Inactive Objects: true
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+      Line color: 128; 128; 0
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: Current View
+      Target Frame: base_link
+      Focal Point: {X: 0, Y: 0, Z: 0}
+      Distance: 1.2
+      Pitch: 0.6
+      Yaw: 3.6
+      Near Clip Distance: 0.01
+      Value: Orbit (rviz)
+    Saved: ~
+Window Geometry:
+  Displays:
+    collapsed: false
+  Height: 900
+  Width: 1400
+  Hide Left Dock: false
+  Hide Right Dock: true

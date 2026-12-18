@@ -1,0 +1,24 @@
+# Square patrol: one marker on each wall of a room, three laps counter-clockwise.
+#
+#              NORTH (id 2)
+#        +---------------------+
+#        |                     |
+#  WEST  |        start ->     |  EAST (id 1)
+#  (id 3)|                     |
+#        +---------------------+
+#              SOUTH (id 4)
+#
+# Start facing EAST. Each 'move' corrects the gyro drift with the camera.
+
+landmark EAST  = aruco(id=1, heading=0)
+landmark NORTH = aruco(id=2, heading=90)
+landmark WEST  = aruco(id=3, heading=180)
+landmark SOUTH = aruco(id=4, heading=-90)
+
+repeat 3 {
+    move EAST  forward stop 0.70 then turn +90
+    move NORTH forward stop 0.70 then turn +90
+    move WEST  forward stop 0.70 then turn +90
+    move SOUTH forward stop 0.70 then turn +90
+}
+halt

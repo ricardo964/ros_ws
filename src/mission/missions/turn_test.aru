@@ -1,0 +1,14 @@
+# Turn test without markers: to tune the TURN_IN_PLACE PID (docs/navigation.md).
+# Nothing corrects the gyro drift here, so the final 'face 0' shows how much it drifted:
+# compare where the robot ends up with where it started.
+
+turn +90
+wait 1.0
+turn +90
+wait 1.0
+turn -180                                      # normalized to 180: turns left
+wait 1.0
+face -90
+wait 1.0
+face 0
+halt

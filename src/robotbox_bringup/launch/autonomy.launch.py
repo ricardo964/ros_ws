@@ -1,4 +1,5 @@
-"""navigation_node + aruco_processing_node + mission_node.
+"""navigation_node + aruco_processing_node + mission_node, and the sensors' static TF
+(frames.launch.py).
 
 Needs the drivers running (sensores, motor and the camera): see robot.launch.py or the
 docker compose services camera, sensors and motor.
@@ -8,7 +9,8 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -31,6 +33,9 @@ def generate_launch_description():
         DeclareLaunchArgument("mission_file", default_value="",
                               description=".aru file loaded at startup (it still needs 'start')"),
         DeclareLaunchArgument("debug_image", default_value="false"),
+
+        IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(
+            get_package_share_directory("robotbox_bringup"), "launch", "frames.launch.py"))),
 
         Node(package="navigation", executable="navigation_node", name="navigation_node",
              output="screen",

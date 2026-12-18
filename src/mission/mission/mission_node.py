@@ -1,8 +1,11 @@
 """mission_node: runs .aru missions and turns ArUco measurements into navigation set-points.
 
 Subscribed:
-  mission/control   std_msgs/String                       load <path> | start | pause | resume |
-                                                          stop | estop
+  mission/source    robot_interfaces/MissionSource        a whole .aru program as text (what
+                                                          aru_repl sends); reliable,
+                                                          transient_local
+  mission/control   std_msgs/String                       start | pause | resume | stop | estop |
+                                                          load <path> (a file on the robot)
   nav/state         robot_interfaces/NavState
   aruco/detections  robot_interfaces/ArucoDetectionArray
 Published:
@@ -10,6 +13,7 @@ Published:
   nav/control       std_msgs/String                       start_mission | start | pause | halt |
                                                           estop | reset
   mission/status    robot_interfaces/MissionStatus
+  mission/load_result robot_interfaces/MissionLoadResult  answer to every mission/source and load
 
 All the logic lives in MissionVM (vm.py) and the compiler (dsl/); this file adapts ROS.
 """
@@ -21,14 +25,22 @@ import signal
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
-from robot_interfaces.msg import ArucoDetectionArray, MissionStatus, NavCommand, NavState
+from robot_interfaces.msg import (ArucoDetectionArray, MissionLoadResult, MissionSource,
+                                  MissionStatus, NavCommand, NavState)
 from std_msgs.msg import String
 
 from mission.dsl.compiler import CompileConfig, compile_source
 from mission.dsl.parser import MissionError
 from mission.vm import Detection, MissionVM, NavFeedback, VmParams
+
+
+# mission/source keeps the last program for late joiners: a mission_node that starts (or
+# restarts) after the sender published still gets it. It is only loaded, never started.
+SOURCE_QOS = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                        durability=DurabilityPolicy.TRANSIENT_LOCAL)
+LOAD_RESULT_QOS = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
 
 
 def stamp_to_s(stamp) -> float:
@@ -73,6 +85,9 @@ class MissionNode(Node):
         self.cmd_publisher = self.create_publisher(NavCommand, "nav/command", 10)
         self.nav_control_publisher = self.create_publisher(String, "nav/control", 10)
         self.status_publisher = self.create_publisher(MissionStatus, "mission/status", 10)
+        self.load_result_publisher = self.create_publisher(
+            MissionLoadResult, "mission/load_result", LOAD_RESULT_QOS)
+        self.create_subscription(MissionSource, "mission/source", self._on_source, SOURCE_QOS)
         self.create_subscription(String, "mission/control", self._on_control, 10)
         self.create_subscription(NavState, "nav/state", self._on_nav_state, 10)
         self.create_subscription(ArucoDetectionArray, "aruco/detections", self._on_detections,
@@ -103,25 +118,54 @@ class MissionNode(Node):
             self.vm.control(text, self._now())
         self._tick()
 
+    def _on_source(self, msg: MissionSource) -> None:
+        name = msg.name.strip() or "<mission/source>"
+        self.get_logger().info(f"mission/source: '{name}' ({len(msg.source)} characters, "
+                               f"request {msg.request_id})")
+        self._load_source(msg.source, name, msg.request_id)
+        self._tick()
+
     def _load(self, path: str) -> None:
         path = os.path.expanduser(path)
         try:
             with open(path, encoding="utf-8") as handle:
-                program = compile_source(handle.read(), self.compile_config)
+                source = handle.read()
         except OSError as error:
             self.vm.load_failed([f"{path}: {error.strerror}"])
             self.get_logger().error(f"cannot read {path}: {error.strerror}")
+            self._publish_load_result(0, path, False, 0, self.vm.errors)
             return
+        self._load_source(source, path, 0)
+
+    def _load_source(self, source: str, name: str, request_id: int) -> bool:
+        """Compile and load a program; answers on mission/load_result either way."""
+        try:
+            program = compile_source(source, self.compile_config)
         except MissionError as error:
-            errors = [f"{path}:{d}" for d in error.diagnostics]
+            errors = [f"{name}:{d}" for d in error.diagnostics]
             self.vm.load_failed(errors)
             self.get_logger().error("mission rejected:\n  " + "\n  ".join(errors))
-            return
-        if self.vm.load(program):
-            self.mission_file = path
-            self.get_logger().info(f"loaded {path}: {len(program)} instructions")
-        else:
+            self._publish_load_result(request_id, name, False, 0, errors)
+            return False
+        if not self.vm.load(program):
+            # refused while a mission runs: the loaded one keeps running untouched
             self.get_logger().error("; ".join(self.vm.errors))
+            self._publish_load_result(request_id, name, False, 0, self.vm.errors)
+            return False
+        self.mission_file = name
+        self.get_logger().info(f"loaded {name}: {len(program)} instructions")
+        self._publish_load_result(request_id, name, True, len(program), [])
+        return True
+
+    def _publish_load_result(self, request_id: int, name: str, ok: bool, count: int,
+                             errors: list[str]) -> None:
+        msg = MissionLoadResult()
+        msg.request_id = int(request_id) & 0xFFFFFFFF
+        msg.name = name
+        msg.ok = ok
+        msg.instruction_count = int(count)
+        msg.errors = list(errors)
+        self.load_result_publisher.publish(msg)
 
     def _on_nav_state(self, msg: NavState) -> None:
         self.vm.on_nav_state(NavFeedback(
