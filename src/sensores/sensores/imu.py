@@ -32,7 +32,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.experimental import EventsExecutor
 from sensor_msgs.msg import Imu as ImuMsg
-from tf2_ros import StaticTransformBroadcaster
+from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 from sensores.filters import ExponentialLowPass, MahonyFilter
 from sensores.mpu6050 import GRAVITY, MPU6050
@@ -60,6 +60,11 @@ class Imu(Node):
         self.base_frame = self.declare_parameter("base_frame", "base_link").value
         self.imu_frame = self.declare_parameter("imu_frame", "imu_link").value
         self.world_frame = self.declare_parameter("world_frame", "odom").value
+        # TF world_frame -> base_frame with the Mahony orientation (rotation only: there is no
+        # odometry, the translation is always 0). Lets RViz show the attitude. 0 disables it.
+        tf_rate_hz = float(self.declare_parameter("tf_rate_hz", 30.0).value)
+        self.tf_period = 1.0 / tf_rate_hz if tf_rate_hz > 0.0 else None
+        self.last_tf_time = None
 
         self.sensor_to_base = matrix_from_rpy(*mount_rpy)
         self.mahony = MahonyFilter(kp, ki)
@@ -80,6 +85,7 @@ class Imu(Node):
         self.data_raw_publisher = self.create_publisher(ImuMsg, "imu/data_raw", 10)
 
         self._publish_mount_transform(mount_rpy)
+        self.orientation_tf_broadcaster = TransformBroadcaster(self) if self.tf_period else None
         self.gyro_bias = self._calibrate_gyro(calibration_samples, rate_hz)
 
         self.timer = self.create_timer(1.0 / rate_hz, self._update)
@@ -158,9 +164,25 @@ class Imu(Node):
         orientation.quaternion.w, orientation.quaternion.x = q[0], q[1]
         orientation.quaternion.y, orientation.quaternion.z = q[2], q[3]
         self.orientation_publisher.publish(orientation)
+        self._publish_orientation_transform(q, stamp, now)
         self._publish_vector("orientation_euler", euler_from_quaternion(q), self.world_frame, stamp)
         self._publish_vector("acc", acc_world, self.world_frame, stamp)
         self._publish_vector("gyro", gyro_world, self.world_frame, stamp)
+
+    def _publish_orientation_transform(self, q, stamp, now):
+        if self.orientation_tf_broadcaster is None:
+            return
+        # 5 % slack: at 150 Hz, five samples are 1/30 s give or take rounding
+        if self.last_tf_time is not None and now - self.last_tf_time < 0.95 * self.tf_period:
+            return
+        self.last_tf_time = now
+        tf = TransformStamped()
+        tf.header.stamp = stamp
+        tf.header.frame_id = self.world_frame
+        tf.child_frame_id = self.base_frame
+        tf.transform.rotation.w, tf.transform.rotation.x = q[0], q[1]
+        tf.transform.rotation.y, tf.transform.rotation.z = q[2], q[3]
+        self.orientation_tf_broadcaster.sendTransform(tf)
 
     def _publish_data_raw(self, acc_base, gyro_base, stamp):
         msg = ImuMsg()

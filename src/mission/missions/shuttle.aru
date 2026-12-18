@@ -1,0 +1,14 @@
+# Shuttle: go back and forth between two stations, pausing at each one.
+# The same id (5) marks both stations: 'heading' tells them apart, and 'rot' too (the marker
+# at station B is mounted upside down), so they can never be confused.
+
+landmark STATION_A = aruco(id=5, heading=0,   tol=30, rot=0)
+landmark STATION_B = aruco(id=5, heading=180, tol=30, rot=180)
+
+repeat 5 {
+    move STATION_A forward stop 0.55 then turn 180
+    wait 3.0                                    # loading time at A
+    move STATION_B forward stop 0.55 then turn 180
+    wait 3.0                                    # unloading time at B
+}
+halt

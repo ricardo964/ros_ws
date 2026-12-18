@@ -14,6 +14,7 @@
   <exec_depend>mission</exec_depend>
   <exec_depend>sensores</exec_depend>
   <exec_depend>motor</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>

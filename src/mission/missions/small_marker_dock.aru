@@ -1,0 +1,11 @@
+# Docking at a small marker: a 10 cm marker (size=0.10) next to a charging spot.
+# Distances to small markers are rescaled, and a small marker fits in the image closer
+# up: the camera limit drops from 0.49 m to 0.25 m, so the ultrasonic rule (> 0.25 m) is the
+# one that applies.
+
+landmark HALL = aruco(id=8, heading=0)
+landmark DOCK = aruco(id=9, heading=90, tol=20, size=0.10)
+
+move HALL forward stop 0.80 then face 90       # down the hall, then face the dock
+move DOCK forward stop 0.30                    # slow final approach
+halt

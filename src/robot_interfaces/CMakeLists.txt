@@ -12,6 +12,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/NavCommand.msg"
   "msg/NavState.msg"
   "msg/MissionStatus.msg"
+  "msg/MissionSource.msg"
+  "msg/MissionLoadResult.msg"
   DEPENDENCIES builtin_interfaces std_msgs
 )
 

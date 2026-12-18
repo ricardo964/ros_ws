@@ -185,3 +185,16 @@ def test_compiled_values():
     assert move.text == "move C forward stop 0.6 then turn -45"
     assert isinstance(face, TurnInstr) and face.spec.absolute
     assert wait.seconds == 1.5
+
+
+def test_every_shipped_mission_compiles():
+    import glob
+    import os
+
+    from mission.dsl.compiler import compile_source as compile_mission
+    folder = os.path.join(os.path.dirname(__file__), "..", "missions")
+    paths = sorted(glob.glob(os.path.join(folder, "*.aru")))
+    assert len(paths) >= 5
+    for path in paths:
+        with open(path, encoding="utf-8") as handle:
+            assert compile_mission(handle.read()), path

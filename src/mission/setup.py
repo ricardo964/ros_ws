@@ -26,6 +26,7 @@ setup(
         "console_scripts": [
             "mission_node = mission.mission_node:main",
             "aru_check = mission.dsl.check:main",
+            "aru_repl = mission.aru_repl:main",
         ],
     },
 )

@@ -40,3 +40,4 @@ imu:
     base_frame: base_link
     imu_frame: imu_link
     world_frame: odom
+    tf_rate_hz: 30.0      # TF odom -> base_link, rotation only (for RViz); 0 = off

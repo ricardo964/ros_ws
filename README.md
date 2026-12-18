@@ -117,13 +117,38 @@ Autonomy (`autonomy`):
 | `nav/state` | `robot_interfaces/NavState` | WAIT/RUNNING, yaw, `turn_done`, front distance, obstacle stop, `wait_reason` |
 | `aruco/detections` | `robot_interfaces/ArucoDetectionArray` | Id, distance, bearing, centering error, in-plane rotation per marker |
 | `mission/control` | `std_msgs/String` | `load <path>`, `start`, `pause`, `resume`, `stop`, `estop` |
+| `mission/source` | `robot_interfaces/MissionSource` | A whole `.aru` program as text (sent by `aru_repl` from the PC) |
+| `mission/load_result` | `robot_interfaces/MissionLoadResult` | Answer to each load: ok, instruction count, errors |
 | `mission/status` | `robot_interfaces/MissionStatus` | Mission state, instruction and source line, distances, errors |
 
-Run a mission:
+Write and send missions with the interactive client `aru_repl`, then `:send` and `:start`.
+[docs/mission.md](docs/mission.md) explains both ways to run it and shows example missions
+(`src/mission/missions/`):
+
+```bash
+ros2 run mission aru_repl src/mission/missions/out_and_back.aru       # on the PC (ROS 2 installed)
+ssh -t repo@192.168.0.23 'cd ros_ws && docker compose exec autonomy /entrypoint.sh ros2 run mission aru_repl'
+```
+
+Or from a file on the robot:
 
 ```bash
 ros2 topic pub --once /mission/control std_msgs/String "data: 'load /missions/example.aru'"
 ros2 topic pub --once /mission/control std_msgs/String "data: start"
 ```
+
+## RViz (on the PC)
+
+```bash
+ros2 launch robotbox_bringup rviz.launch.py
+```
+
+`src/robotbox_bringup/rviz/robot.rviz` shows the TF tree, the ultrasonic range, the camera image
+(compressed transport) and, disabled by default, `aruco/debug_image` (start autonomy with
+`debug_image:=true`). Fixed frame `odom`: `base_link` turns with the IMU orientation but never
+moves, because there is no odometry. The sensors' static TF (`ultrasonic_link`, `camera_link`,
+`camera_optical_link`) come from `robotbox_bringup/launch/frames.launch.py`, started with the
+autonomy nodes. Their positions are **assumptions** (launch arguments `ultrasonic_x`,
+`ultrasonic_z`, `camera_x`, `camera_z`): measure them on the robot.
 
 Tests without hardware (each package): `cd src/<package> && python3 -m pytest -q test`.
